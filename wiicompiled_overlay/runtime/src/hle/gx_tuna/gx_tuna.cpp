@@ -17,11 +17,14 @@
 
 #include "guest_abi/cpu_context.h"
 #include "guest_abi/guest_region.h"
+#include "guest_flat_memory.h"
 #include "guest_function_imports.h"
 #include "hle_stubs.h"
 #include "memory.h"
 #include "runtime_log.h"
 #include "tuna_gx.h"
+
+void TunaGx_AfterFlush();
 
 extern "C" uint32_t __OSSetInterruptHandler_801a65f8_hle(uint32_t interrupt, uint32_t handler);
 extern "C" uint32_t __OSUnmaskInterrupts_801a69bc_hle(uint32_t mask);
@@ -120,7 +123,9 @@ extern "C" void GX_HLE_FIFO_WriteBurst(const uint8_t* data, uint32_t sizeBytes) 
 extern "C" void __GX__FifoInit_8016d180() {
     bindMemory();
     sDl = DisplayList{};
-    RT_LOGF(RT_TAG_GX, "tuna-gx: GXInit del juego; los comandos GX van a Tuna\n");
+    TunaGx_AfterFlush();  // registros de la GPU: CP en reposo desde el inicio
+    RT_LOGF(RT_TAG_GX, "tuna-gx: GXInit del juego; los comandos GX van a Tuna (registros en %p)\n",
+            static_cast<void*>(GuestFlat::RawPointer(0xCC000000u)));
     const uint32_t kCpuFifoObjAddr = MKW_GADDR(80343de4);
     const uint32_t kGpFifoObjAddr = MKW_GADDR(80343dc0);
     try {
@@ -176,66 +181,83 @@ PPC_NATIVE_OVERRIDE_VOID(8016e6b0, GX__ResetWriteGatherPipe_8016e6b0, (), ());
 // ------------------------------------------- registros CP/PE/PI/MEM --
 // El SDK GX lee y escribe registros de hardware (CP 0xCC000000, PE
 // 0xCC001000, PI 0xCC003000, MEM 0xCC004000): métricas, Poke*, estado de la
-// FIFO. La GPU real es Tuna, así que basta una copia en memoria: lo escrito
-// se lee igual, con lo que sí importa calculado (CP en reposo, token del PE).
-// memory.cpp llama aquí antes de bloquear un acceso a MMIO.
+// FIFO. La GPU real es Tuna, así que basta guardar sus valores. Viven en las
+// páginas 0xCC000000-0xCC004FFF de la memoria plana (guest_flat_memory.cpp
+// las abre de lectura y escritura), en big-endian como en la Wii: el código
+// traducido las lee directo. Las escrituras llegan aquí por memory.cpp. Sin
+// memoria plana, un búfer propio hace lo mismo por TunaGx_MmioRead.
+// Valores que no son "lo último escrito": el estado del CP (siempre en
+// reposo: Tuna procesa la FIFO al vaciarla) y el token del PE (Tuna).
 namespace {
-uint16_t sGxRegs[4][0x800];
+constexpr uint32_t kGxRegBase = 0xCC000000u;
+constexpr uint32_t kGxRegSize = 0x5000u;
+uint8_t sGxRegsFallback[kGxRegSize];
 
-int gxRegBlock(uint32_t addr) {
-    switch (addr & 0xFFFFF000u) {
-    case 0xCC000000u: return 0;  // CP
-    case 0xCC001000u: return 1;  // PE
-    case 0xCC003000u: return 2;  // PI
-    case 0xCC004000u: return 3;  // MEM
-    default: return -1;
-    }
+bool isGxReg(uint32_t addr) {
+    const uint32_t block = addr & 0xFFFFF000u;
+    return block == 0xCC000000u || block == 0xCC001000u || block == 0xCC003000u || block == 0xCC004000u;
 }
 
-uint16_t gxRegRead16(int block, uint32_t off) {
-    off &= 0xFFEu;
-    if (block == 0 && off == 0x000u) {
-        // CP status: la GPU siempre en reposo (lectura y comandos), sin
-        // desbordes: Tuna procesa la FIFO al vaciarla.
-        return static_cast<uint16_t>((sGxRegs[0][0] & ~0x0003u) | 0x000Cu);
-    }
-    if (block == 1 && off == 0x00Eu) {
-        return tuna_gx_pe_token();  // PE token (GXReadDrawSync)
-    }
-    return sGxRegs[block][off >> 1];
+uint8_t* gxRegs() {
+    static uint8_t* regs = [] {
+        uint8_t* flat = GuestFlat::RawPointer(kGxRegBase);
+        return flat ? flat : sGxRegsFallback;
+    }();
+    return regs;
+}
+
+void put16(uint32_t off, uint16_t v) {
+    uint8_t* r = gxRegs();
+    r[off] = static_cast<uint8_t>(v >> 8);
+    r[off + 1] = static_cast<uint8_t>(v);
+}
+
+uint16_t get16(uint32_t off) {
+    const uint8_t* r = gxRegs();
+    return static_cast<uint16_t>((r[off] << 8) | r[off + 1]);
+}
+
+// Lo calculado: CP en reposo para lectura y comandos, sin desbordes; el
+// token del PE que dejó la última vez que Tuna vació la FIFO.
+void refreshGxRegs() {
+    put16(0x0000u, static_cast<uint16_t>((get16(0x0000u) & ~0x0003u) | 0x000Cu));
+    put16(0x100Eu, tuna_gx_pe_token());
 }
 }  // namespace
 
 extern "C" bool TunaGx_MmioRead(uint32_t addr, uint32_t size, uint32_t* value) {
-    const int block = gxRegBlock(addr);
-    if (block < 0) return false;
-    const uint32_t off = addr & 0xFFFu;
+    if (!isGxReg(addr)) return false;
+    refreshGxRegs();
+    const uint32_t off = addr - kGxRegBase;
+    const uint8_t* r = gxRegs();
     if (size == 4) {
-        *value = (static_cast<uint32_t>(gxRegRead16(block, off)) << 16) | gxRegRead16(block, off + 2);
+        *value = (static_cast<uint32_t>(get16(off & ~3u)) << 16) | get16((off & ~3u) + 2);
     } else if (size == 2) {
-        *value = gxRegRead16(block, off);
+        *value = get16(off & ~1u);
     } else {
-        const uint16_t h = gxRegRead16(block, off & ~1u);
-        *value = (off & 1u) ? (h & 0xFFu) : (h >> 8);
+        *value = r[off];
     }
     return true;
 }
 
 extern "C" bool TunaGx_MmioWrite(uint32_t addr, uint32_t size, uint32_t value) {
-    const int block = gxRegBlock(addr);
-    if (block < 0) return false;
-    const uint32_t off = addr & 0xFFFu;
+    if (!isGxReg(addr)) return false;
+    const uint32_t off = addr - kGxRegBase;
     if (size == 4) {
-        sGxRegs[block][(off & 0xFFCu) >> 1] = static_cast<uint16_t>(value >> 16);
-        sGxRegs[block][((off & 0xFFCu) >> 1) + 1] = static_cast<uint16_t>(value);
+        put16(off & ~3u, static_cast<uint16_t>(value >> 16));
+        put16((off & ~3u) + 2, static_cast<uint16_t>(value));
     } else if (size == 2) {
-        sGxRegs[block][(off & 0xFFEu) >> 1] = static_cast<uint16_t>(value);
+        put16(off & ~1u, static_cast<uint16_t>(value));
     } else {
-        uint16_t& h = sGxRegs[block][(off & 0xFFEu) >> 1];
-        h = (off & 1u) ? static_cast<uint16_t>((h & 0xFF00u) | (value & 0xFFu))
-                       : static_cast<uint16_t>((h & 0x00FFu) | ((value & 0xFFu) << 8));
+        gxRegs()[off] = static_cast<uint8_t>(value);
     }
+    refreshGxRegs();
     return true;
+}
+
+// Después de cada vaciado de la FIFO (el token del PE puede haber cambiado).
+void TunaGx_AfterFlush() {
+    refreshGxRegs();
 }
 
 // --------------------------------------------------- listas de display --
@@ -302,7 +324,10 @@ PPC_NATIVE_OVERRIDE(80172EB4, GX__EndDisplayList_80172eb4, uint32_t, (), ());
 
 // ------------------------------------------------------- sincronización --
 extern "C" void GX__Flush_8016e654() {
-    if (!sDl.active) tuna_gx_flush();
+    if (!sDl.active) {
+        tuna_gx_flush();
+        TunaGx_AfterFlush();
+    }
 }
 PPC_NATIVE_OVERRIDE_VOID(8016e654, GX__Flush_8016e654, (), ());
 
@@ -323,6 +348,7 @@ extern "C" void GX__DrawDone_8016eab0() {
     } catch (const Memory::AccessViolation&) {
     }
     tuna_gx_flush();
+    TunaGx_AfterFlush();
     GX__FinishInterruptHandler_8016ed94();
 }
 PPC_NATIVE_OVERRIDE_VOID(8016eab0, GX__DrawDone_8016eab0, (), ());

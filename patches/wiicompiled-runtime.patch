@@ -372,6 +372,21 @@ index b4126e8..a43757f 100644
      target_link_libraries(${target} ${scope} mkw_platform mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls
          mkw::voicechat)
      if(MKW_ENABLE_OPENXR)
+diff --git a/runtime/include/guest_flat_memory.h b/runtime/include/guest_flat_memory.h
+index ca9fc46..3b3083b 100644
+--- a/runtime/include/guest_flat_memory.h
++++ b/runtime/include/guest_flat_memory.h
+@@ -47,6 +47,10 @@ void Initialize(const std::vector<RegionRequest>& regions);
+ // Memory::GetPointer hand out.
+ uint8_t* HostPointer(uint32_t guestAddress);
+ 
++// Tuna Kart: g_base + guestAddress (también la ventana de MMIO), o nullptr si la
++// memoria plana no está activa. Lo usa hle/gx_tuna para los registros de la GPU.
++uint8_t* RawPointer(uint32_t guestAddress);
++
+ // Deferred (EFB) reads: the covered guest pages are made PAGE_NOACCESS in the
+ // guest view so a flat read traps and materializes the copy.
+ void ProtectDeferredRange(uint32_t address, size_t length);
 diff --git a/runtime/include/gx_guest_write.h b/runtime/include/gx_guest_write.h
 index f9273a1..c9d5bf5 100644
 --- a/runtime/include/gx_guest_write.h
@@ -405,6 +420,38 @@ index a148f8e..e402eed 100644
  #endif
  
      // When we return here, the fiber that issued SwitchToThread has resumed.
+diff --git a/runtime/src/guest_flat_memory.cpp b/runtime/src/guest_flat_memory.cpp
+index 9cab9f6..c2a7dfc 100644
+--- a/runtime/src/guest_flat_memory.cpp
++++ b/runtime/src/guest_flat_memory.cpp
+@@ -613,6 +613,14 @@ void Initialize(const std::vector<RegionRequest>& regions) {
+     if (!CommitPlaceholder(g_base + 0xCC000000u, 0x02000000u, kProtNone)) {
+         throw std::runtime_error(LastErrorText("committing the no-access MMIO window"));
+     }
++    // Tuna Kart: los registros de la GPU (CP 0xCC000000, PE 0xCC001000, PI 0xCC003000,
++    // MEM 0xCC004000) son memoria de lectura y escritura. El SDK GX del juego los lee
++    // directo (GXInit, Poke*, estado del CP, token del PE) y la GPU es Tuna:
++    // hle/gx_tuna/gx_tuna.cpp guarda ahí sus valores. Las escrituras siguen pasando por
++    // memory.cpp (FlatWriteNeedsPolicy) y llegan a TunaGx_MmioWrite.
++    if (!ProtectRange(g_base + 0xCC000000u, 0x5000u, kProtReadWrite)) {
++        throw std::runtime_error(LastErrorText("opening the GPU register pages"));
++    }
+ 
+     ApplyExecutableProtectionLocked();
+ #if defined(_WIN32)
+@@ -629,6 +637,12 @@ void Initialize(const std::vector<RegionRequest>& regions) {
+               << " regions, " << Sections().size() << " backing stores)" << std::endl;
+ }
+ 
++// Tuna Kart: puntero del host a cualquier dirección de la reserva (también la
++// ventana de MMIO), o nullptr sin memoria plana.
++uint8_t* RawPointer(uint32_t guestAddress) {
++    return g_initialized ? g_base + guestAddress : nullptr;
++}
++
+ uint8_t* HostPointer(uint32_t guestAddress) {
+     if (!g_initialized) return nullptr;
+     for (const auto& region : MappedRegions()) {
 diff --git a/runtime/src/hle/os/os_cache.cpp b/runtime/src/hle/os/os_cache.cpp
 index bee9022..36f89f8 100644
 --- a/runtime/src/hle/os/os_cache.cpp

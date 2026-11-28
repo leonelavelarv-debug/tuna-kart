@@ -170,6 +170,17 @@ callback de región de textura (`__GXDefaultTexRegionCallback`).
 
 Hay que volver a traducir: cambió una sobrescritura.
 
+## 0.4.2: registros de la GPU en la memoria plana
+
+Con la 0.4.1 se abrió la ventana (negra) y el juego paró en `__GXInitGX`
+leyendo el PE (`0xCC001002`): en la memoria plana de WiiCompiled el código
+traducido lee directo y la ventana de MMIO es `PROT_NONE`, así que la lectura
+caía en el manejador de faltas, no en `memory.cpp`. Ahora
+`guest_flat_memory.cpp` abre de lectura y escritura las páginas
+`0xCC000000`-`0xCC004FFF` y `gx_tuna.cpp` guarda ahí (en big-endian) los
+registros CP/PE/PI/MEM, con el CP siempre en reposo y el token del PE de Tuna
+actualizado tras cada vaciado. Las escrituras siguen por `memory.cpp`.
+
 ## Lo que falta
 
 - Probarlo con el juego: no se ha ejecutado con una GPU (aquí no hay Mesa).
