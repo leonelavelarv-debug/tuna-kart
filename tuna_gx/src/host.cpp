@@ -187,6 +187,7 @@ void nextDebugView() {
 }
 
 extern "C" void port_headless_write_png(const char* path, const unsigned char* rgba, int w, int h);
+extern "C" volatile int tuna_gx_debug_draws;
 
 void saveScreenshot() {
     const int w = sScreenW, h = sScreenH;
@@ -224,6 +225,7 @@ void handleHostKey(const SDL_Event& ev) {
                  tmv.tm_sec);
         mkdirs(gpu::gTunaCopyDumpDir);
         gpu::gTunaCopyDumpFrames = 1;
+        tuna_gx_debug_draws = 400;
     } else if (ev.key.keysym.sym == SDLK_F11 && gpu::tunaDebugViews()) {
         nextDebugView();
     }

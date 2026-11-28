@@ -966,7 +966,7 @@ void Builder::noteDrawDbg(u32 kind, u32 count, u32 first, u32 flags) {
     const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
     const u32 t0 = (xfRegs[0x18] >> 6) & 63;
     const float* tm = xfMem + t0 * 4;
-    char buf[512];
+    char buf[768];
     int n = snprintf(buf, sizeof(buf),
                      "draw prim %02x, %u vértices, matriz %u det %.4f; matriz de textura 0: %u [%.3f %.3f %.3f %.3f] [%.3f %.3f %.3f %.3f]; uv:",
                      kind, count, p, (double)det, t0, (double)tm[0], (double)tm[1], (double)tm[2], (double)tm[3], (double)tm[4], (double)tm[5],
@@ -981,6 +981,10 @@ void Builder::noteDrawDbg(u32 kind, u32 count, u32 first, u32 flags) {
             n += snprintf(buf + n, sizeof(buf) - (size_t)n, " (%.3f, %.3f)", (double)bitsToFloat(dbgFrame->verts[at]),
                           (double)bitsToFloat(dbgFrame->verts[at + 1]));
         }
+    }
+    if (n > 0 && n < (int)sizeof(buf) - 80) {
+        snprintf(buf + n, sizeof(buf) - (size_t)n, "; escala SU 0: %u x %u, textura mapa 0: %u x %u", (bp[0x30] & 0xFFFF) + 1, (bp[0x31] & 0xFFFF) + 1,
+                 (bp[0x88] & 0x3FF) + 1, ((bp[0x88] >> 10) & 0x3FF) + 1);
     }
     dbgDraws.emplace_back((u32)(items.size() - 1), std::string(buf));
 }
@@ -1793,7 +1797,9 @@ void Renderer::Impl::workerMain() {
         // se espera (como mucho 250 ms) a que el hilo principal lo tome.
         if (built && (built->mustRender || (built->frame && out->frame && FrameQueue::losesCopies(*built->frame, *out->frame)))) {
             const Prepared* waiting = built.get();
-            takenCv.wait_for(lock, std::chrono::milliseconds(250), [&] { return built.get() != waiting; });
+            if (!takenCv.wait_for(lock, std::chrono::seconds(5), [&] { return built.get() != waiting; })) {
+                port_log("gl: el hilo principal no tomó un cuadro con copias en 5 s; se reemplaza");
+            }
         }
         if (built) {
             spare = std::move(built);  // superseded before the render thread took it

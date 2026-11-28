@@ -485,8 +485,24 @@ Dolphin.
 
 Los shaders cambian (la caché se rehace). No hace falta volver a traducir.
 
+## 0.4.17: esperas más largas y el formato de la coordenada del ojo
+
+Con la 0.4.16 el ojo sigue igual (la escala SU no era el factor 2) y dos
+iconos de vehículos volvieron a salir negros: con la caché de shaders
+rehaciéndose en segundo plano el renderer va muy lento, y las esperas de la
+0.4.12 (2 s del juego, 250 ms de la preparación) se agotaban y se tiraban
+cuadros con copias. Ahora son 10 s y 5 s, y el log avisa si se agotan.
+
+F12 anota además, para los draws con normal y coordenada 0 (con la caché de
+display lists apagada mientras tanto, para que cada draw pase por el
+grabador), el formato de vértice: VAT, tipo, formato y fracción de la
+coordenada 0 y el bit de "dequant". Y en los draws iluminados, la escala SU
+del generador 0 y el tamaño de la textura del mapa 0.
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- Confirmar el ojo.
+- El ojo: con el log de formatos.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).

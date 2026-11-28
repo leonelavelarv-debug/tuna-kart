@@ -44,7 +44,9 @@ std::unique_ptr<Frame> FrameQueue::publish(std::unique_ptr<Frame> f) {
         // todos los vehículos al cargar la página, uno por cuadro. Como mucho
         // 2 s, por si el renderer se detuvo.
         if (mMust.size() >= kMaxMust) {
-            mMustCv.wait_for(lock, std::chrono::seconds(2), [&] { return mMust.size() < kMaxMust; });
+            if (!mMustCv.wait_for(lock, std::chrono::seconds(10), [&] { return mMust.size() < kMaxMust; })) {
+                port_log("gx: el renderer no tomó los cuadros con copias en 10 s; se tira uno");
+            }
         }
         mLatestNumber.store(raw->number);
         mLatest.swap(shared);
@@ -117,6 +119,11 @@ std::shared_ptr<const Frame> FrameQueue::next(uint64_t after, bool* must) {
         if (f && f->number > mRequested) mRequested = f->number;
     }
     return f;
+}
+
+// Tuna Kart (F12): cuántos draws más anotar en el log.
+extern "C" {
+volatile int tuna_gx_debug_draws = 0;
 }
 
 FrameQueue& frameQueue() {
@@ -743,7 +750,7 @@ struct Recorder final : Backend {
     bool displayListBegin(u32 addr, const u8* data, u32 size) override {
         dlSlot = nullptr;
         dlEntry = nullptr;
-        if (!dlCacheOn) {
+        if (!dlCacheOn || tuna_gx_debug_draws > 0) {  // Tuna Kart: con F12, cada draw pasa por draw()
             return false;
         }
         dlStats.calls++;
@@ -918,6 +925,16 @@ struct Recorder final : Backend {
                 port_log("gx: índices de matriz distintos al dibujar: CP %08x %08x, XF %08x %08x", g.cp.matIndexA, g.cp.matIndexB,
                          g.xf.regs[0x18], g.xf.regs[0x19]);
             }
+        }
+        // Tuna Kart (F12): el formato de la coordenada 0 de los draws con
+        // normal (modelos iluminados).
+        if (tuna_gx_debug_draws > 0 && ((g.cp.vcdHi & 3) != 0) && ((g.cp.vcdLo >> 11) & 3) != 0) {
+            tuna_gx_debug_draws = tuna_gx_debug_draws - 1;
+            const u32 a = g.cp.vatA[vat & 7];
+            port_log("gx: draw prim %02x, %u vértices, vat %d (A %08x B %08x C %08x), vcd %08x %08x: tex0 tipo %u, cnt %u, formato %u, "
+                     "frac %u, dequant %u",
+                     primitive, count, vat, a, g.cp.vatB[vat & 7], g.cp.vatC[vat & 7], g.cp.vcdLo, g.cp.vcdHi, g.cp.vcdHi & 3, (a >> 21) & 1,
+                     (a >> 22) & 7, (a >> 25) & 31, (a >> 30) & 1);
         }
         checkSize();
         resolveTextures();
