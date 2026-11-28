@@ -181,6 +181,23 @@ caía en el manejador de faltas, no en `memory.cpp`. Ahora
 registros CP/PE/PI/MEM, con el CP siempre en reposo y el token del PE de Tuna
 actualizado tras cada vaciado. Las escrituras siguen por `memory.cpp`.
 
+## 0.4.3: el juego vuelve a copiar a pantalla
+
+La 0.4.2 arrancó (ventana, audio) pero la pantalla quedaba negra: el log decía
+`gx: cuadro N cortado sin copia a XFB: 4194304 palabras, 53000 draws`. El
+juego copió a pantalla una sola vez: WiiCompiled sobrescribía `GXCopyDisp`
+para avisar al VI qué XFB quedó listo (`VI_HLE_SetXfbReady`), cerrar el
+cuadro y esperar al retrace; sin el aviso, el administrador de XFB de EGG
+nunca ve mostrado el búfer copiado y se queda sin XFB libre.
+
+Ahora `gx_tuna.cpp` registra un envoltorio (`REGISTER_NATIVE_WRAPPER_AS`)
+que corre el `GXCopyDisp` del juego (la copia llega a Tuna, que corta ahí el
+cuadro) y después avisa al VI y cierra el cuadro como WiiCompiled. Hay que
+volver a traducir.
+
+En WSL sin aceleración (`DRI3 error` → llvmpipe) el render va por software:
+sirve para ver la imagen, no para medir.
+
 ## Lo que falta
 
 - Probarlo con el juego: no se ha ejecutado con una GPU (aquí no hay Mesa).

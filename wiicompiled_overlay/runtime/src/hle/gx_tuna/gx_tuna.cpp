@@ -364,3 +364,21 @@ extern "C" void GX__SetDrawSync_8016e9fc(CpuContext* ctx) {
     }
 }
 PPC_NATIVE_OVERRIDE_VOID(8016e9fc, GX__SetDrawSync_8016e9fc, (CpuContext* ctx), (ctx));
+
+// ------------------------------------------------------ copia a pantalla --
+// GXCopyDisp: corre el del juego (su copia EFB->XFB entra a la FIFO; Tuna
+// corta ahí el cuadro grabado) y después hace lo que hacía la sobrescritura
+// de WiiCompiled: avisa al VI cuál XFB quedó listo, cierra el cuadro y espera
+// al siguiente retrace si en este no pasó ninguno. Sin el aviso, el
+// administrador de XFB de EGG nunca ve mostrado el búfer copiado, se queda
+// sin XFB libre y el juego dibuja sin volver a copiar (0.4.2: cuadros de
+// 53 000 draws cortados a los 16 MB).
+extern "C" void GX__CopyDisp_8016fc38(CpuContext* ctx) {
+    const uint32_t xfb = static_cast<uint32_t>(ctx->gpr[3]);
+    MKW_GUEST_NEXT(8016fc38)(ctx);
+    if (!sDl.active) {
+        VI_HLE_SetXfbReady(xfb);
+        VI_HLE_PresentFrame(/*presentedXfb=*/true, /*paceToRetrace=*/true);
+    }
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8016FC38, GX__CopyDisp_8016fc38, "GX__CopyDisp_8016fc38");
