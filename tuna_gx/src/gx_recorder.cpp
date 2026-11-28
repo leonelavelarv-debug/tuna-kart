@@ -908,6 +908,17 @@ struct Recorder final : Backend {
     }
 
     void draw(int primitive, int vat, u32 count, const u8* data, u32 vertexStride) override {
+        // Tuna Kart: el GX tiene dos copias de los índices de matriz (CP 0x30
+        // y 0x40, XF 0x1018 y 0x1019); el shader usa la de XF. Avisa si
+        // difieren al dibujar.
+        {
+            static int logged = 0;
+            if (logged < 12 && (g.cp.matIndexA != g.xf.regs[0x18] || g.cp.matIndexB != g.xf.regs[0x19])) {
+                logged++;
+                port_log("gx: índices de matriz distintos al dibujar: CP %08x %08x, XF %08x %08x", g.cp.matIndexA, g.cp.matIndexB,
+                         g.xf.regs[0x18], g.xf.regs[0x19]);
+            }
+        }
         checkSize();
         resolveTextures();
         u32 first = (u32)frame->verts.size();

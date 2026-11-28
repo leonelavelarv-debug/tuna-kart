@@ -222,7 +222,7 @@ struct Prepared {
     std::shared_ptr<const Frame> frame;
     u64 number = 0;
     bool mustRender = false;  // Tuna Kart: sus copias de EFB no se repiten después
-    std::vector<float> dbgDraws;  // Tuna Kart (F12): lote, primitiva, vértices, det. de la matriz, índice
+    std::vector<std::pair<u32, std::string>> dbgDraws;  // Tuna Kart (F12): lote y descripción de cada draw
     std::vector<Item> items;
     std::vector<ShaderUid> uids;
     std::vector<GLuint> cutProgs;  // cutaway variants of uids' programs, 0 until resolved
@@ -271,7 +271,8 @@ struct Builder {
     // display list) share all state: a draw after one of the same format
     // joins its batch without the state being worked out again.
     bool drawStateDirty = true;
-    std::vector<float> dbgDraws;  // Tuna Kart (F12)
+    std::vector<std::pair<u32, std::string>> dbgDraws;  // Tuna Kart (F12)
+    const Frame* dbgFrame = nullptr;
     bool lastDrawReusable = false;  // not with a shader key per draw
     u32 lastDrawFlags = 0, lastDrawRec = 0;
     GLenum lastDrawPrim = 0;
@@ -286,7 +287,7 @@ struct Builder {
     u32 screenTexGens(const Frame& f, const Item& it, u32 first, const ShaderUid& uid);
     u32 uidFor(const ShaderUid& uid);
     u32 appendRows(const float* src, int n, int stride);
-    void noteDrawDbg(u32 kind, u32 count);
+    void noteDrawDbg(u32 kind, u32 count, u32 first, u32 flags);
     u32 addState(const float* data, size_t vec4s);
     void invalidateXf(u32 a0, u32 a1);
     u32 drawRecord(bool useVr, bool sky, bool pointer, bool dualTex, u32 numTexGens);
@@ -954,11 +955,29 @@ void Builder::fillPix(PixelState& b) {
 
 // Tuna Kart (F12): el draw recién agregado al último lote, con el
 // determinante de la matriz de posición actual (negativo: modelo en espejo).
-void Builder::noteDrawDbg(u32 kind, u32 count) {
+void Builder::noteDrawDbg(u32 kind, u32 count, u32 first, u32 flags) {
     const u32 p = xfRegs[0x18] & 63;
     const float* m = xfMem + p * 4;
     const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
-    dbgDraws.insert(dbgDraws.end(), {(float)(items.size() - 1), (float)kind, (float)count, det, (float)p});
+    const u32 t0 = (xfRegs[0x18] >> 6) & 63;
+    const float* tm = xfMem + t0 * 4;
+    char buf[512];
+    int n = snprintf(buf, sizeof(buf),
+                     "draw prim %02x, %u vértices, matriz %u det %.4f; matriz de textura 0: %u [%.3f %.3f %.3f %.3f] [%.3f %.3f %.3f %.3f]; uv:",
+                     kind, count, p, (double)det, t0, (double)tm[0], (double)tm[1], (double)tm[2], (double)tm[3], (double)tm[4], (double)tm[5],
+                     (double)tm[6], (double)tm[7]);
+    if ((flags & VF_TEX0) && dbgFrame) {
+        u32 off = 3 + ((flags & VF_POSMTX) ? 1 : 0) + ((flags & VF_NRM) ? ((flags & VF_NBT) ? 9 : 3) : 0) + ((flags & VF_CLR0) ? 1 : 0) +
+                  ((flags & VF_CLR1) ? 1 : 0);
+        const u32 stride = vtxWords(flags);
+        for (u32 v = 0; v < count && v < 4 && n > 0 && n < (int)sizeof(buf) - 32; v++) {
+            const size_t at = (size_t)first + (size_t)v * stride + off;
+            if (at + 1 >= dbgFrame->verts.size()) break;
+            n += snprintf(buf + n, sizeof(buf) - (size_t)n, " (%.3f, %.3f)", (double)bitsToFloat(dbgFrame->verts[at]),
+                          (double)bitsToFloat(dbgFrame->verts[at + 1]));
+        }
+    }
+    dbgDraws.emplace_back((u32)(items.size() - 1), std::string(buf));
 }
 
 // Appends n rows (stride floats each, padded to vec4) to rows[]; returns the
@@ -1221,6 +1240,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
     indices.clear();
     stateIndex.clear();
     dbgDraws.clear();
+    dbgFrame = &f;
     memcpy(bp, f.startBp, sizeof(bp));
     memcpy(tevReg, f.startTevReg, sizeof(tevReg));
     memcpy(tevKonst, f.startTevKonst, sizeof(tevKonst));
@@ -1379,7 +1399,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
                 b->idxCount = (u32)indices.size() - b->idxOffset;
                 b->endWord = first + count * vtxWords(flags);
                 b->draws++;
-                if (gTunaCaptureFrames > 0) noteDrawDbg(kind, count);
+                if (gTunaCaptureFrames > 0) noteDrawDbg(kind, count, first, flags);
                 break;
             }
             Item it{};
@@ -1496,7 +1516,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
             b->idxCount = (u32)indices.size() - b->idxOffset;
             b->endWord = first + count * vtxWords(flags);
             b->draws++;
-            if (gTunaCaptureFrames > 0) noteDrawDbg(kind, count);
+            if (gTunaCaptureFrames > 0) noteDrawDbg(kind, count, first, flags);
             break;
         }
         default:
@@ -1792,13 +1812,10 @@ void logItems(const Prepared& p, bool detail) {
         const Item& it = items[itemIdx];
         // Tuna Kart (F12): los draws de cada lote iluminado.
         auto drawsOf = [&](bool show) {
-            while (dbgPos + 5 <= p.dbgDraws.size() && (size_t)p.dbgDraws[dbgPos] < itemIdx) dbgPos += 5;
-            while (dbgPos + 5 <= p.dbgDraws.size() && (size_t)p.dbgDraws[dbgPos] == itemIdx) {
-                if (show) {
-                    port_log("items:     draw prim %02x, %u vértices, matriz %u det %.4f", (unsigned)p.dbgDraws[dbgPos + 1],
-                             (unsigned)p.dbgDraws[dbgPos + 2], (unsigned)p.dbgDraws[dbgPos + 4], (double)p.dbgDraws[dbgPos + 3]);
-                }
-                dbgPos += 5;
+            while (dbgPos < p.dbgDraws.size() && p.dbgDraws[dbgPos].first < itemIdx) dbgPos++;
+            while (dbgPos < p.dbgDraws.size() && p.dbgDraws[dbgPos].first == itemIdx) {
+                if (show) port_log("items:     %s", p.dbgDraws[dbgPos].second.c_str());
+                dbgPos++;
             }
         };
         if (it.type == IT_MARKER) {

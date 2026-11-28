@@ -447,8 +447,24 @@ queda detrás de la cabeza.
 
 No hace falta volver a traducir.
 
+## 0.4.15: la coordenada del ojo
+
+Sin culling (`TUNA_NOCULL=1`) el ojo sigue faltando: no es culling. Los 7
+draws de la zona de los ojos usan la matriz de la cabeza (determinante
+positivo, sin espejo) y la geometría está completa. La vista 14 muestra que
+la coordenada de textura va de 0 a 1 de un lado al otro de la cara: con la
+textura en espejo (media cara) debería ir de 0 a 2. Falta un factor 2: la
+matriz de textura o la lectura de la coordenada.
+
+F12 anota ahora, por draw iluminado, la matriz de textura del generador 0
+(índice y sus dos filas) y la coordenada de los primeros vértices, y el log
+avisa si los índices de matriz del CP (0x30/0x40) y de XF (0x1018/0x1019)
+difieren al dibujar (el shader usa los de XF).
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- El ojo: con `TUNA_NOCULL=1` y el log de F12.
+- El ojo: con el log nuevo.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).
