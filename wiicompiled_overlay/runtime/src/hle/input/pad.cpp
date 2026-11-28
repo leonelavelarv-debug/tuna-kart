@@ -14,6 +14,11 @@
 // TUNA_PAD_SWAP_AB=1 intercambia A/B y X/Y (mandos con letras de Nintendo).
 // Con TUNA_DEBUG=1, L3 y R3 del puerto 1 son los de depuración de Tuna.
 //
+// Teclado (para probar en la PC; se suma al puerto 1, TUNA_KEYBOARD=0 lo apaga):
+//   flechas -> stick     X -> A      Z -> B      C -> X      S -> Y
+//   A -> L               D / Shift -> R          Q -> Z      Enter -> Start
+//   I J K L -> cruceta   teclado numérico 8 4 2 6 -> C-stick
+//
 // Hilos (como en Tuna Galaxy): SDL2 vive en el hilo principal (tuna_host).
 // Ahí TunaInput_PollMainThread lee los mandos en cada vuelta y deja una
 // instantánea; PADRead, en el hilo del juego, solo la copia. La vibración
@@ -44,6 +49,7 @@ std::mutex g_padMutex;
 SDL_GameController* g_ports[PAD_CHANMAX] = {};
 bool g_padInitialized = false;
 bool g_swapAB = false;
+bool g_keyboard = true;
 // Instantánea para el hilo del juego (con g_padMutex).
 PADStatus g_snapshot[PAD_CHANMAX] = {};
 uint32_t g_snapshotRumble = 0;
@@ -93,6 +99,8 @@ void EnsureInitLocked() {
     g_padInitialized = true;
     const char* swap = std::getenv("TUNA_PAD_SWAP_AB");
     g_swapAB = swap && std::strcmp(swap, "0") != 0;
+    const char* kb = std::getenv("TUNA_KEYBOARD");
+    g_keyboard = !(kb && std::strcmp(kb, "0") == 0);
     // SDL_INIT_GAMECONTROLLER ya lo inició tuna_host_init.
     if (const char* db = std::getenv("SDL_GAMECONTROLLERCONFIG_FILE")) {
         SDL_GameControllerAddMappingsFromFile(db);
@@ -171,6 +179,47 @@ void ReadPortLocked(SDL_GameController* pad, PADStatus& s) {
     s.err = PAD_ERR_NONE;
 }
 
+// Suma el teclado al estado del puerto 1. Devuelve true si se usó alguna tecla.
+bool ReadKeyboardLocked(PADStatus& s) {
+    int count = 0;
+    const Uint8* k = SDL_GetKeyboardState(&count);
+    if (!k) {
+        return false;
+    }
+    auto down = [k, count](SDL_Scancode sc) { return sc < count && k[sc] != 0; };
+    uint16_t b = 0;
+    if (down(SDL_SCANCODE_X)) b |= PAD_BUTTON_A;
+    if (down(SDL_SCANCODE_Z)) b |= PAD_BUTTON_B;
+    if (down(SDL_SCANCODE_C)) b |= PAD_BUTTON_X;
+    if (down(SDL_SCANCODE_S)) b |= PAD_BUTTON_Y;
+    if (down(SDL_SCANCODE_RETURN) || down(SDL_SCANCODE_KP_ENTER)) b |= PAD_BUTTON_START;
+    if (down(SDL_SCANCODE_Q)) b |= PAD_TRIGGER_Z;
+    if (down(SDL_SCANCODE_A)) b |= PAD_TRIGGER_L;
+    if (down(SDL_SCANCODE_D) || down(SDL_SCANCODE_LSHIFT) || down(SDL_SCANCODE_RSHIFT)) b |= PAD_TRIGGER_R;
+    if (down(SDL_SCANCODE_I)) b |= PAD_BUTTON_UP;
+    if (down(SDL_SCANCODE_K)) b |= PAD_BUTTON_DOWN;
+    if (down(SDL_SCANCODE_J)) b |= PAD_BUTTON_LEFT;
+    if (down(SDL_SCANCODE_L)) b |= PAD_BUTTON_RIGHT;
+    auto axis = [&down](SDL_Scancode neg, SDL_Scancode pos) -> int {
+        return (down(pos) ? 100 : 0) - (down(neg) ? 100 : 0);
+    };
+    const int sx = axis(SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT);
+    const int sy = axis(SDL_SCANCODE_DOWN, SDL_SCANCODE_UP);
+    const int cx = axis(SDL_SCANCODE_KP_4, SDL_SCANCODE_KP_6);
+    const int cy = axis(SDL_SCANCODE_KP_2, SDL_SCANCODE_KP_8);
+    const bool used = b || sx || sy || cx || cy;
+    s.button |= b;
+    if (sx) s.stickX = static_cast<int8_t>(sx);
+    if (sy) s.stickY = static_cast<int8_t>(sy);
+    if (cx) s.substickX = static_cast<int8_t>(cx);
+    if (cy) s.substickY = static_cast<int8_t>(cy);
+    if (b & PAD_TRIGGER_L) s.triggerL = 255;
+    if (b & PAD_TRIGGER_R) s.triggerR = 255;
+    if (b & PAD_BUTTON_A) s.analogA = 255;
+    if (b & PAD_BUTTON_B) s.analogB = 255;
+    return used;
+}
+
 void WritePadStatus(uint32_t base, const PADStatus& status) {
     const auto guestStatus = PadStatusContract::Encode({
         status.button,
@@ -223,8 +272,11 @@ void TunaInput_PollMainThread() {
                 tuna_host_debug_buttons(SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK),
                                         SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK));
             }
-        } else {
+        } else if (!(port == 0 && g_keyboard)) {
             s.err = PAD_ERR_NO_CONTROLLER;
+        }
+        if (port == 0 && g_keyboard) {
+            ReadKeyboardLocked(s);
         }
         g_snapshot[port] = s;
     }

@@ -215,11 +215,31 @@ ese manejador en `gx_tuna.cpp` solo levantaba banderas.
 
 Hay que volver a traducir (sobrescritura nueva).
 
+## 0.4.5: teclado en la PC
+
+Con la 0.4.4 el juego llega a la pantalla de título ("Press the A Button") a
+unos 59 fps en WSLg con llvmpipe. Para pasar de ahí sin mando, el teclado se
+suma al puerto 1 (el puerto 1 cuenta como conectado aunque no haya mando):
+
+| Tecla | Mando de GameCube |
+|---|---|
+| Flechas | stick |
+| X | A (acelerar, aceptar) |
+| Z | B (frenar, regresar) |
+| C | X |
+| S | Y |
+| A | L (objeto) |
+| D o Shift | R (derrapar, saltar) |
+| Q | Z |
+| Enter | Start |
+| I J K L | cruceta |
+| Teclado numérico 8 4 2 6 | C-stick |
+
+`TUNA_KEYBOARD=0` lo apaga. Un mando conectado sigue funcionando a la vez.
+No hace falta volver a traducir (las sobrescrituras no cambian).
+
 ## Lo que falta
 
-- Probarlo con el juego: no se ha ejecutado con una GPU (aquí no hay Mesa).
-  Lo primero que puede fallar: el contexto EGL en WSLg, el tamaño del EFB que
-  usa Mario Kart Wii (608/640 × 456/528), y que el primer cuadro llegue.
-- Interrupciones del PE (tokens) si algún hilo del juego las espera.
-- aarch64: imagen Docker ARM64 con clang, SDL2 y GLES, y el paquete de
-  PortMaster.
+- Probar menús y carreras en la PC con el teclado.
+- aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
+- Medir el rendimiento en la RG35XX H (Mali-G31).

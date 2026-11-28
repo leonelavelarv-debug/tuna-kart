@@ -11,9 +11,9 @@ No contiene nada de Nintendo: el juego se traduce en tu PC desde tu disco.
 | Fase | Qué | Estado |
 |---|---|---|
 | 1 | Tuna GX como biblioteca (intérprete, grabador, renderer GLES) | hecha, igual a Tuna 0.2.27 |
-| 2 | Runtime de WiiCompiled sin Aurora (ni `aurora-main`) | hecha (0.4.0): compila sin juego en x86 |
-| 3 | Frontend de Tuna (render en el hilo principal, juego en el suyo) | hecho (0.4.0), sin probar con GPU |
-| 4 | Mandos y audio con SDL2 | hechos |
+| 2 | Runtime de WiiCompiled sin Aurora (ni `aurora-main`) | hecha (0.4.0); con el juego llega al título en x86 (0.4.4) |
+| 3 | Frontend de Tuna (render en el hilo principal, juego en el suyo) | hecho; ~59 fps en WSLg con llvmpipe (0.4.4) |
+| 4 | Mandos, teclado y audio con SDL2 | hechos (teclado en 0.4.5, ver [docs/fase2.md](docs/fase2.md)) |
 | 5 | aarch64 (Docker), PortMaster, rendimiento | scripts y paquete listos; falta compilar y probar |
 
 Qué funciones de Tuna Galaxy tiene y cuáles no aplican: [docs/tuna.md](docs/tuna.md).
