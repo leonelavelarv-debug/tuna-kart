@@ -10,10 +10,12 @@ add_library(tuna_gx_core STATIC
   src/gx_recorder.cpp
   src/tex_decode.cpp
   src/pipe.cpp
-  src/port_shim.cpp)
+  src/port_shim.cpp
+  src/tuna_stats.cpp)
 target_include_directories(tuna_gx_core PUBLIC include src)
 target_compile_definitions(tuna_gx_core PUBLIC TARGET_PC=1 TUNA_KNULLI=1)
 target_compile_features(tuna_gx_core PUBLIC cxx_std_20)
+target_link_libraries(tuna_gx_core PUBLIC ${CMAKE_DL_LIBS})
 set_target_properties(tuna_gx_core PROPERTIES POSITION_INDEPENDENT_CODE ON UNITY_BUILD OFF)
 
 # Renderer GLES (hilo principal + hilo de preparación) y la ventana.
@@ -54,7 +56,7 @@ if(TUNA_GX_GL)
   endif()
 
   add_library(tuna_gx_host STATIC src/host.cpp)
-  target_link_libraries(tuna_gx_host PUBLIC tuna_gx_gl tuna::sdl2)
+  target_link_libraries(tuna_gx_host PUBLIC tuna_gx_gl tuna::sdl2 ${CMAKE_DL_LIBS})
   set_target_properties(tuna_gx_host PROPERTIES POSITION_INDEPENDENT_CODE ON UNITY_BUILD OFF)
 endif()
 

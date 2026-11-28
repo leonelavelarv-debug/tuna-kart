@@ -1,0 +1,19 @@
+{
+  "version": 3,
+  "name": "tunakart.zip",
+  "items": ["Tuna Kart.sh", "tunakart"],
+  "items_opt": [],
+  "attr": {
+    "title": "Mario Kart Wii (Tuna Kart)",
+    "porter": ["Señor Cactus"],
+    "desc": "Port nativo de Mario Kart Wii: recompilación estática de WiiCompiled con el motor gráfico Tuna (GLES para la Mali-G31). Hecho con ayuda de IA; probado solo en la RG35XX H con KNULLI.",
+    "inst": "Extrae tu propio disco de Mario Kart Wii (sys/ y files/) en ports/tunakart/data.",
+    "genres": ["racing"],
+    "image": null,
+    "rtr": false,
+    "exp": true,
+    "runtime": null,
+    "reqs": [],
+    "arch": ["aarch64"]
+  }
+}

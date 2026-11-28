@@ -10,11 +10,13 @@ No contiene nada de Nintendo: el juego se traduce en tu PC desde tu disco.
 
 | Fase | Qué | Estado |
 |---|---|---|
-| 1 | Tuna GX como biblioteca (intérprete, grabador, renderer GLES) | hecha, con prueba |
-| 2 | Runtime de WiiCompiled sin Aurora, con el pipe GX hacia Tuna | hecha (0.3.0): compila sin juego en x86 |
-| 3 | Frontend de Tuna (SDL2 + GLES) | escrito (`tuna_host`), sin probar con GPU |
-| 4 | Mandos y audio con SDL2 | escritos (mando de GameCube, cola de audio) |
-| 5 | Compilación aarch64, PortMaster, rendimiento | pendiente |
+| 1 | Tuna GX como biblioteca (intérprete, grabador, renderer GLES) | hecha, igual a Tuna 0.2.27 |
+| 2 | Runtime de WiiCompiled sin Aurora (ni `aurora-main`) | hecha (0.4.0): compila sin juego en x86 |
+| 3 | Frontend de Tuna (render en el hilo principal, juego en el suyo) | hecho (0.4.0), sin probar con GPU |
+| 4 | Mandos y audio con SDL2 | hechos |
+| 5 | aarch64 (Docker), PortMaster, rendimiento | scripts y paquete listos; falta compilar y probar |
+
+Qué funciones de Tuna Galaxy tiene y cuáles no aplican: [docs/tuna.md](docs/tuna.md).
 
 Detalles en [docs/arquitectura.md](docs/arquitectura.md) y lo que hay que
 sustituir, medido, en [docs/inventario.md](docs/inventario.md).
@@ -28,6 +30,8 @@ wsl bash scripts/test_x86.sh                    # prueba de Tuna GX
 wsl env TUNA_AUDIT=1 bash scripts/build_runtime.sh   # el runtime sin juego
 wsl bash scripts/translate.sh                   # con main.dol y StaticR.rel de tu disco en Assets/
 wsl bash scripts/build_runtime.sh               # runtime + juego traducido -> WiiCompiled
+wsl bash scripts/build_aarch64.sh               # para la consola (Docker ARM64) -> build-aarch64/tunakart
+powershell -ExecutionPolicy Bypass -File scripts\deploy_knulli.ps1 -Ports K:\roms\ports -Datos D:\MKWii\DATA
 ```
 
 Después de cada `fetch_sources.sh` que cambie la copia hay que volver a

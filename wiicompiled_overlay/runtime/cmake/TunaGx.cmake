@@ -1,10 +1,9 @@
 # Tuna Kart: Tuna GX en lugar de Aurora + Dawn.
 #
-# Los objetivos aurora::gx/pad/si/vi/mtx que enlazan el runtime y los
-# productos (cmake/RuntimeLibrary.cmake, cmake/PublicProducts.cmake) pasan a
-# ser alias de mkw_tuna_gfx: la GPU de Tuna (tuna_gx_core + renderer GLES +
-# ventana SDL2). Así esos archivos no cambian. De aurora-main solo quedan los
-# encabezados del SDK (dolphin/*.h, solo declaraciones); no se compila nada.
+# La copia para Tuna no trae aurora-main: los gráficos, la ventana, el bucle
+# de cuadro, los eventos y los mandos son de Tuna (tuna_gx_core + renderer
+# GLES + host SDL2), y los tipos del SDK que usa el runtime están en
+# runtime/include/dolphin. El runtime y los productos enlazan mkw::tuna_gfx.
 
 set(TUNA_GX_DIR "${CMAKE_CURRENT_LIST_DIR}/../../tuna_gx" CACHE PATH
     "Biblioteca tuna_gx de Tuna Kart (fetch_sources.sh la copia junto a WiiCompiled)")
@@ -18,11 +17,7 @@ add_subdirectory("${TUNA_GX_DIR}" "${CMAKE_BINARY_DIR}/tuna_gx")
 
 add_library(mkw_tuna_gfx INTERFACE)
 target_link_libraries(mkw_tuna_gfx INTERFACE tuna_gx_host)
-target_include_directories(mkw_tuna_gfx SYSTEM INTERFACE "${MKW_AURORA_DIR}/include")
 target_compile_definitions(mkw_tuna_gfx INTERFACE MKW_TUNA_GX=1)
-foreach(_tuna_alias gx pad si vi mtx)
-    add_library(aurora::${_tuna_alias} ALIAS mkw_tuna_gfx)
-endforeach()
-unset(_tuna_alias)
+add_library(mkw::tuna_gfx ALIAS mkw_tuna_gfx)
 
 message(STATUS "Gráficos: Tuna GX (GLES 3.2 + SDL2), sin Aurora ni Dawn")

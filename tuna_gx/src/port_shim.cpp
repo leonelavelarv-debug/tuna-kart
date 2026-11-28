@@ -102,6 +102,4 @@ extern "C" void port_irq_raise(int irq) {
     }
 }
 
-extern "C" void port_perf_record(int64_t) {}
-extern "C" void port_perf_prepare(int64_t) {}
-extern "C" void port_headless_write_png(const char*, int, int, const void*) {}
+// port_perf_record, port_perf_prepare y port_headless_write_png: tuna_stats.cpp.

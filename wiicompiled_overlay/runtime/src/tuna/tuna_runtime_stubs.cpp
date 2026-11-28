@@ -19,7 +19,6 @@
 #include "wii_remote_input.h"
 #include "wiimote_host.h"
 
-#include <dolphin/vi.h>
 
 // ------------------------------------------------------------- capa GX --
 extern "C" int g_gxFrameCount = 0;
@@ -49,17 +48,6 @@ void PostRecord(Invoke invoke, const void* payload, uint32_t payloadBytes) {
 }
 } // namespace detail
 } // namespace GxThread
-
-namespace GxGuestWrite {
-void InstallAuroraHooks() {}
-} // namespace GxGuestWrite
-
-// Del VI de Aurora (aurora-main/lib/dolphin/vi): el modo de video y la
-// escala los decide el host de Tuna (el EFB es el del juego).
-void VIConfigure(const GXRenderModeObj*) {}
-void VISetFrameBufferScale(float) {}
-void VILockAspectRatio(int, int) {}
-void VIUnlockAspectRatio() {}
 
 // ------------------------------------------- Wii Remote (sin Bluetooth) --
 // La consola no tiene Wii Remotes: el juego se juega con el mando de

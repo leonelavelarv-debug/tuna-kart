@@ -5,7 +5,6 @@
 #include <string>
 
 namespace mkw::vr {
-inline void OpenXRShutdownBeforeAurora() noexcept {}
 inline void OpenXRServiceProducerFrameBoundary() noexcept {}
 inline bool OpenXRIsRunning() noexcept { return false; }
 inline void OpenXRApplyControllerState() noexcept {}

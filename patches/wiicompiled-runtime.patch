@@ -1,29 +1,221 @@
 diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
-index 62636c8..38aa289 100644
+index 62636c8..ddf734a 100644
 --- a/runtime/CMakeLists.txt
 +++ b/runtime/CMakeLists.txt
-@@ -81,6 +81,8 @@ if(MKW_PLATFORM_VISIONOS)
+@@ -81,6 +81,11 @@ if(MKW_PLATFORM_VISIONOS)
  endif()
  
  option(MKW_BUILD_PRODUCTS "Build translated WiiCompiled product targets" ON)
 +# Tuna Kart: la GPU de Tuna (GLES 3.2 + SDL2) en lugar de Aurora + Dawn.
 +option(MKW_TUNA_GX "Tuna Kart: Tuna GX en lugar de Aurora" ON)
++if(NOT MKW_TUNA_GX)
++    message(FATAL_ERROR "La copia para Tuna no trae Aurora: MKW_TUNA_GX tiene que ser ON")
++endif()
  option(MKW_BUILD_PSQ_TESTS "Build focused PSQ ISA tests" OFF)
  set(MKW_X86_CPU_PROFILE "v3" CACHE STRING
      "Minimum x86-64 CPU profile for translated products (v2 or v3)")
-@@ -297,7 +299,9 @@ set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/ppc_quantized.cpp" APPEND PRO
+@@ -105,10 +110,10 @@ endif()
+ 
+ # Preprocessor definitions that belong to this project's own code (the runtime,
+ # the translated shards and the product glue) and to nothing else. They are
+-# applied directory-scoped, immediately after the aurora add_subdirectory() call,
++# applied directory-scoped, immediately after the tuna_gx add_subdirectory() call,
+ # so every target created afterwards (mkw_runtime_common, the translated shard
+ # libraries and the products in cmake/PublicProducts.cmake) inherits them while
+-# aurora-main and its third-party tree stay unaffected.
++# tuna_gx stays unaffected.
+ set(MKW_PROJECT_COMPILE_DEFINITIONS NOMINMAX)
+ 
+ set(CMAKE_CXX_STANDARD 17)
+@@ -117,11 +122,10 @@ set(CMAKE_CXX_STANDARD 17)
+ # branch on it and so cmake/NativePrebuilt.cmake is included after the names it
+ # must provide are known.
+ set(MKW_NATIVE_PREBUILT_DIR "" CACHE PATH
+-    "Precompiled aurora/third-party package to link instead of building aurora-main")
+-# Maintainer-only counterpart: describe the configured aurora build so the
+-# package can be harvested from it.
++    "Precompiled third-party package (unused by Tuna Kart)")
++# Maintainer-only counterpart (unused by Tuna Kart).
+ set(MKW_NATIVE_PREBUILT_EXPORT_DIR "" CACHE PATH
+-    "Maintainer-only: write a description of the configured aurora build here")
++    "Maintainer-only (unused by Tuna Kart)")
+ option(MKW_USE_PREBUILT_RUNTIME
+     "Link the native prebuilt package's runtime archive when it matches this workspace" ON)
+ 
+@@ -257,14 +261,6 @@ set(MKW_OPENXR_SDK_DIR "" CACHE PATH
+ # not compiled at all; imported targets with the same names are wired up from
+ # the package instead, so this project's own code compiles and links exactly
+ # as before.
+-set(MKW_AURORA_DIR "${CMAKE_CURRENT_LIST_DIR}/../aurora-main" CACHE PATH
+-    "Aurora source directory")
+-if(NOT EXISTS "${MKW_AURORA_DIR}/CMakeLists.txt"
+-        OR NOT EXISTS "${MKW_AURORA_DIR}/include/aurora/aurora.h")
+-    message(FATAL_ERROR
+-        "Aurora sources are missing at ${MKW_AURORA_DIR}. This fork vendors Aurora (with its VR "
+-        "stereo renderer) in aurora-main/; restore that directory or set MKW_AURORA_DIR to a copy of it.")
+-endif()
+ 
+ # The translator's explicit float casts are PPC single-precision rounding points.
+ # Fast-math may erase them and change guest-visible integer conversions.
+@@ -295,149 +291,14 @@ set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/ppc_quantized.cpp" APPEND PRO
+     COMPILE_OPTIONS -O2 -fno-slp-vectorize)
+ 
  # ----------------------------------------------------------------------
- # Third-party: aurora-main (provides SDL3 + GPU backends)
+-# Third-party: aurora-main (provides SDL3 + GPU backends)
++# Tuna Kart: gráficos, ventana, eventos y mandos de Tuna (sin Aurora ni Dawn)
  # ----------------------------------------------------------------------
 -if(MKW_NATIVE_PREBUILT_DIR)
-+if(MKW_TUNA_GX)
-+    include("${CMAKE_CURRENT_LIST_DIR}/cmake/TunaGx.cmake")
-+elseif(MKW_NATIVE_PREBUILT_DIR)
-     # Precompiled aurora + third-party archives. The source trees are still
-     # present (the runtime includes aurora headers directly), they are simply
-     # not compiled here.
-@@ -598,7 +602,7 @@ list(REMOVE_ITEM SOURCES ${MKW_BASE_PRODUCT_SOURCE} ${MKW_RETRO_REWIND_PRODUCT_S
- # Keep these independent from Aurora's BUILD_TESTING option: they validate the
+-    # Precompiled aurora + third-party archives. The source trees are still
+-    # present (the runtime includes aurora headers directly), they are simply
+-    # not compiled here.
+-    include("${CMAKE_CURRENT_LIST_DIR}/cmake/NativePrebuilt.cmake")
+-else()
+-    if(MKW_PLATFORM_ANDROID)
+-        # encounter/dawn-build publishes the same release for android-aarch64;
+-        # the provider pins its digest and maps the asset name. SDL3 is built
+-        # from source as a shared library because SDLActivity loads libSDL3.so
+-        # before libmain.so; a Gradle build may instead pass
+-        # -DAURORA_SDL3_PROVIDER=system to use the prefab from the SDL3 AAR.
+-        set(AURORA_DAWN_PROVIDER package CACHE STRING "" FORCE)
+-        set(AURORA_SDL3_LINKAGE shared CACHE STRING "" FORCE)
+-        if(NOT AURORA_SDL3_PROVIDER OR AURORA_SDL3_PROVIDER STREQUAL "auto")
+-            set(AURORA_SDL3_PROVIDER vendor CACHE STRING "" FORCE)
+-        endif()
+-    endif()
+-    if(MKW_PLATFORM_VISIONOS)
+-        # No dawn-build release exists for visionOS, and the ios-arm64 package is
+-        # a Mach-O built for the iOS platform, which the visionOS linker refuses.
+-        # visionos/Build-VisionOSDawn.sh builds the pinned Dawn revision into an
+-        # install tree of the package's layout; hand it over as a file:// URL.
+-        set(AURORA_DAWN_PROVIDER package CACHE STRING "" FORCE)
+-        if(NOT AURORA_DAWN_PACKAGE_URL)
+-            message(FATAL_ERROR
+-                "visionOS needs a Dawn built for the visionOS SDK: run visionos/Build-VisionOSDawn.sh "
+-                "and pass -DAURORA_DAWN_PACKAGE_URL=file://<package>.tar.gz "
+-                "(visionos/Build-VisionOS.sh does both)")
+-        endif()
+-        # SDL3 from source, static, on its offscreen video driver (aurora-main/lib/window.cpp):
+-        # the headset is driven by CompositorServices, never by a UIKit window.
+-        set(AURORA_SDL3_PROVIDER vendor CACHE STRING "" FORCE)
+-        set(AURORA_SDL3_LINKAGE static CACHE STRING "" FORCE)
+-        set(AURORA_DAWN_LINKAGE static CACHE STRING "" FORCE)
+-    endif()
+-    set(DAWN_ENABLE_D3D11 OFF CACHE BOOL "" FORCE)
+-    if(MKW_PLATFORM_WINDOWS)
+-        set(DAWN_ENABLE_D3D12 ON CACHE BOOL "" FORCE)
+-        set(DAWN_ENABLE_VULKAN ON CACHE BOOL "" FORCE)
+-        set(DAWN_ENABLE_METAL OFF CACHE BOOL "" FORCE)
+-        set(TINT_BUILD_HLSL_WRITER ON CACHE BOOL "" FORCE)
+-    elseif(MKW_PLATFORM_APPLE)
+-        set(DAWN_ENABLE_D3D12 OFF CACHE BOOL "" FORCE)
+-        set(DAWN_ENABLE_VULKAN OFF CACHE BOOL "" FORCE)
+-        set(DAWN_ENABLE_METAL ON CACHE BOOL "" FORCE)
+-        set(TINT_BUILD_HLSL_WRITER OFF CACHE BOOL "" FORCE)
+-    else()
+-        set(DAWN_ENABLE_D3D12 OFF CACHE BOOL "" FORCE)
+-        set(DAWN_ENABLE_VULKAN ON CACHE BOOL "" FORCE)
+-        set(DAWN_ENABLE_METAL OFF CACHE BOOL "" FORCE)
+-        set(TINT_BUILD_HLSL_WRITER OFF CACHE BOOL "" FORCE)
+-    endif()
+-    set(DAWN_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+-    set(DAWN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+-
+-    # Provide a tiny stub for DXProgrammableCapture when the SDK/PIX headers are
+-    # missing (common on MinGW). Dawn only includes the header; no symbols are
+-    # referenced when PIX isn't present.
+-    if(MKW_PLATFORM_WINDOWS)
+-        set(MKW_DX_STUB_DIR "${CMAKE_BINARY_DIR}/aurora_dx_stubs")
+-        if(NOT EXISTS "${MKW_DX_STUB_DIR}/DXProgrammableCapture.h")
+-            file(MAKE_DIRECTORY ${MKW_DX_STUB_DIR})
+-            file(WRITE "${MKW_DX_STUB_DIR}/DXProgrammableCapture.h"
+-"#pragma once\n// Stubbed PIX capture header for Dawn; no functionality when PIX isn't present.\n")
+-        endif()
+-    endif()
+-    # Deliberately NOT injected project-wide. Only a from-source Dawn build ever
+-    # includes DXProgrammableCapture.h, and this tree consumes Dawn as a prebuilt
+-    # package (AURORA_DAWN_PROVIDER=package), so the old
+-    # include_directories()/add_compile_options(-I...) pair only added a dead
+-    # -I to every one of the ~500 third-party and runtime compile lines. The
+-    # aurora_* targets that do want it get it from the
+-    # target_include_directories() call further down; a from-source Dawn build
+-    # should add it to the Dawn targets the same way.
+-
+-    # Keep SDL3 lean when aurora is enabled.
+-    if(MKW_PLATFORM_ANDROID)
+-        set(SDL_SHARED ON CACHE BOOL "" FORCE)
+-        set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+-    else()
+-        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+-        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+-    endif()
+-    set(SDL_TEST OFF CACHE BOOL "" FORCE)
+-
+-    # Aurora components the runtime does not use. They would otherwise fetch
+-    # extra dependencies at configure time, which offline builds cannot do.
+-    set(AURORA_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+-    set(AURORA_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
+-    set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
+-    set(AURORA_ENABLE_THP OFF CACHE BOOL "" FORCE)
+-    set(AURORA_ENABLE_RMLUI OFF CACHE BOOL "" FORCE)
+-    set(AURORA_ENABLE_CARD OFF CACHE BOOL "" FORCE)
+-    # The runtime implements the Wii SDK itself; Aurora stays on its GameCube SDK.
+-    set(AURORA_TARGET_RVL OFF CACHE BOOL "" FORCE)
+-    # Every dependency comes from the pinned sources, never the build host.
+-    set(AURORA_USE_SYSTEM_DEPENDENCIES OFF CACHE BOOL "" FORCE)
+-
+-    # MinGW/WSL can choke on SDL precompiled headers; disable PCH for aurora/SDL.
+-    set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
+-    # Isolate aurora build products to a subdirectory under the main build dir.
+-    add_subdirectory(${MKW_AURORA_DIR} ${CMAKE_BINARY_DIR}/aurora-build EXCLUDE_FROM_ALL)
+-    set(CMAKE_DISABLE_PRECOMPILE_HEADERS OFF)
+-
+-    # Keep upstream Aurora split: several sources intentionally use file-local
+-    # names that collide under this repo's aggressive unity build settings.
+-    set(AURORA_TARGETS aurora_core aurora_gx aurora_pad aurora_si aurora_mtx aurora_vi)
+-    foreach(t ${AURORA_TARGETS})
+-        if(TARGET ${t})
+-            set_target_properties(${t} PROPERTIES UNITY_BUILD OFF)
+-            target_compile_options(${t} PRIVATE -O3 -ffast-math -w -pipe)
+-            if(MKW_PLATFORM_WINDOWS)
+-                target_include_directories(${t} PRIVATE ${MKW_DX_STUB_DIR})
+-            endif()
+-            # Aurora's own sources include Windows headers and call std::min/max;
+-            # they relied on the old project-wide NOMINMAX that no longer leaks
+-            # into this subtree, so the define is applied per target here.
+-            target_compile_definitions(${t} PRIVATE NOMINMAX)
+-        endif()
+-    endforeach()
+-
+-    # Frame interpolation filters guest NaN/Inf matrices out of a std::sort
+-    # comparator, which makes its std::isfinite guards load-bearing for memory
+-    # safety, not just match quality. -ffinite-math-only (part of -ffast-math
+-    # above) folds those guards to constants and poisons NaN float arguments
+-    # via nofpclass, so this one file opts back out of the finite-math
+-    # assumption; the file #errors if built without this. Source-scoped
+-    # COMPILE_OPTIONS append after the target options, so this overrides the
+-    # target's -ffast-math for exactly this TU.
+-    if(TARGET aurora_gx)
+-        set_source_files_properties("${MKW_AURORA_DIR}/lib/gx/frame_interpolation.cpp"
+-            TARGET_DIRECTORY aurora_gx
+-            PROPERTIES COMPILE_OPTIONS "-fno-finite-math-only")
+-    endif()
+-endif()
++include("${CMAKE_CURRENT_LIST_DIR}/cmake/TunaGx.cmake")
+ 
+ # Everything from here down is this project's own code, so this is where the
+ # project definitions enter the directory scope. A directory-scoped definition
+ # seeds the COMPILE_DEFINITIONS of targets as they are created, which means:
+-#   * aurora-main and its third-party tree were added above -> unaffected;
++#   * tuna_gx was added above -> unaffected;
+ #   * the runtime library, the translated shard libraries and the products in
+ #     cmake/RuntimeLibrary.cmake and cmake/PublicProducts.cmake are all created
+ #     below (those files are include()d, not add_subdirectory()d, so they share
+@@ -595,10 +456,10 @@ set(MKW_CPU_BASELINE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/host_cpu_baseline.cpp
+ list(REMOVE_ITEM SOURCES ${MKW_BASE_PRODUCT_SOURCE} ${MKW_RETRO_REWIND_PRODUCT_SOURCE}
+      ${MKW_CPU_BASELINE_SOURCE} ${MKW_PLATFORM_SOURCE})
+ 
+-# Keep these independent from Aurora's BUILD_TESTING option: they validate the
++# Keep these independent from any third-party BUILD_TESTING option: they validate the
  # project's host-platform contracts, not Aurora's third-party test suite.
  # A cross-compiled Android or visionOS tree cannot run them, so it does not build them.
 -if(MKW_PLATFORM_ANDROID OR MKW_PLATFORM_VISIONOS)
@@ -31,22 +223,188 @@ index 62636c8..38aa289 100644
      set(MKW_BUILD_TESTS_DEFAULT OFF)
  else()
      set(MKW_BUILD_TESTS_DEFAULT ON)
-@@ -704,6 +708,15 @@ else()
-         target_precompile_headers(mkw_android_native_compile PRIVATE "${CMAKE_CURRENT_LIST_DIR}/include/mkw_pch.h")
-         set_target_properties(mkw_android_native_compile PROPERTIES UNITY_BUILD OFF)
-     endif()
+@@ -654,55 +515,14 @@ if(MKW_BUILD_PRODUCTS)
+ 
+     include("${CMAKE_CURRENT_LIST_DIR}/cmake/PublicProducts.cmake")
+ else()
+-    if(MKW_PLATFORM_MACOS)
+-        # Compile-only audit of native runtime sources. It deliberately avoids
+-        # translated products until their host dependencies are portable.
+-        # runtime/src is game-independent; per-game glue lives in runtime/game.
+-        add_library(mkw_macos_native_compile OBJECT ${SOURCES})
+-        target_include_directories(mkw_macos_native_compile PRIVATE
+-            "${CMAKE_CURRENT_LIST_DIR}/include" "${CMAKE_CURRENT_LIST_DIR}/src"
+-            "${CMAKE_CURRENT_LIST_DIR}/.." "${MKW_AURORA_DIR}/include")
+-        target_compile_features(mkw_macos_native_compile PRIVATE cxx_std_20)
+-        target_compile_definitions(mkw_macos_native_compile PRIVATE SDL_MAIN_HANDLED TARGET_PC)
+-        target_link_libraries(mkw_macos_native_compile PRIVATE
+-            aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx
+-            mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls mkw::voicechat)
+-        if(MKW_PLATFORM_MACOS_X86_64)
+-            target_link_libraries(mkw_macos_native_compile PRIVATE mkw::libco)
+-            target_compile_options(mkw_macos_native_compile PRIVATE
+-                -march=x86-64-${MKW_X86_CPU_PROFILE})
+-            if(MKW_X86_CPU_PROFILE STREQUAL "v2")
+-                target_compile_definitions(mkw_macos_native_compile PRIVATE MKW_X86_CPU_PROFILE_V2=1)
+-            endif()
+-        endif()
+-        set_target_properties(mkw_macos_native_compile PROPERTIES UNITY_BUILD OFF)
+-    endif()
+-    if(MKW_PLATFORM_ANDROID)
+-        # Compile-only audit of the native runtime for arm64 Android, including
+-        # the OpenXR Vulkan backend and the Android platform glue, without a
+-        # translated game. Same exclusions as the macOS audit: those two files
+-        # include the translator-emitted RuntimeConfig.h.
+-        set(MKW_ANDROID_NATIVE_AUDIT_SOURCES ${SOURCES})
+-        list(REMOVE_ITEM MKW_ANDROID_NATIVE_AUDIT_SOURCES
 +    if(MKW_TUNA_GX)
 +        # Tuna Kart: el runtime sin juego traducido, para comprobar que compila
 +        # (los dos archivos que incluyen el RuntimeConfig.h del traductor fuera).
 +        set(MKW_TUNA_AUDIT_SOURCES ${SOURCES})
 +        list(REMOVE_ITEM MKW_TUNA_AUDIT_SOURCES
-+            "${CMAKE_CURRENT_LIST_DIR}/src/abi_bridge.cpp"
-+            "${CMAKE_CURRENT_LIST_DIR}/src/hle/os/os_alarm.cpp")
+             "${CMAKE_CURRENT_LIST_DIR}/src/abi_bridge.cpp"
+             "${CMAKE_CURRENT_LIST_DIR}/src/hle/os/os_alarm.cpp")
+-        add_library(mkw_android_native_compile OBJECT ${MKW_ANDROID_NATIVE_AUDIT_SOURCES})
+-        target_include_directories(mkw_android_native_compile PRIVATE
+-            "${CMAKE_CURRENT_LIST_DIR}/include" "${CMAKE_CURRENT_LIST_DIR}/src"
+-            "${CMAKE_CURRENT_LIST_DIR}/.." "${CMAKE_CURRENT_LIST_DIR}/../aurora-main/include")
+-        target_compile_features(mkw_android_native_compile PRIVATE cxx_std_20)
+-        target_compile_definitions(mkw_android_native_compile PRIVATE TARGET_PC)
+-        # mkw_mbedtls: network_ssl.cpp, the TLS backend the Android products link.
+-        target_link_libraries(mkw_android_native_compile PRIVATE
+-            aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx
+-            mkw::pugixml mkw::toml11 mkw::cryptopp mkw::libco mkw_mbedtls mkw::voicechat)
+-        if(MKW_ENABLE_OPENXR)
+-            target_link_libraries(mkw_android_native_compile PRIVATE ${MKW_OPENXR_TARGET})
+-        endif()
+-        # Same precompiled header as the product objects: several sources rely on
+-        # it for abi_bridge.h / ppc_runtime.h rather than including them directly.
+-        target_precompile_headers(mkw_android_native_compile PRIVATE "${CMAKE_CURRENT_LIST_DIR}/include/mkw_pch.h")
+-        set_target_properties(mkw_android_native_compile PROPERTIES UNITY_BUILD OFF)
 +        mkw_add_runtime_library(mkw_tuna_runtime_audit STATIC ${MKW_TUNA_AUDIT_SOURCES})
-+    endif()
+     endif()
      add_custom_target(mkw_platform_paths_check DEPENDS mkw_platform)
      message(STATUS "Translated product targets disabled (MKW_BUILD_PRODUCTS=OFF)")
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index 1ec38fc..94d48a6 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -272,8 +272,7 @@ function(mkw_configure_product target)
+         # Workspace root, so translator output is spelled "generated/<x>.h"
+         # instead of a ../ chain whose depth depends on the includer.
+         "${MKW_GENERATED_PARENT_DIR}"
+-        "${MKW_RUNTIME_SOURCE_DIR}/.."
+-        "${MKW_AURORA_DIR}/include")
++        "${MKW_RUNTIME_SOURCE_DIR}/..")
+     target_compile_definitions(${target} PRIVATE
+         $<$<NOT:$<PLATFORM_ID:Android>>:SDL_MAIN_HANDLED>
+         _DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION TARGET_PC)
+@@ -288,7 +287,7 @@ function(mkw_configure_product target)
+     endif()
+ 
+     target_link_libraries(${target} PRIVATE
+-        aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
++        mkw::tuna_gfx)
+     if(MKW_ENABLE_OPENXR)
+         # mkw_runtime_common is consumed as raw object files, so its private
+         # loader dependency must also be present on each final product link.
+@@ -307,10 +306,6 @@ function(mkw_configure_product target)
+             target_link_libraries(${target} PUBLIC "-framework ${framework}")
+         endforeach()
+     endif()
+-    if(EXISTS "${MKW_AURORA_DIR}/cmake/AuroraCopyRuntimeDLLs.cmake")
+-        include("${MKW_AURORA_DIR}/cmake/AuroraCopyRuntimeDLLs.cmake")
+-        aurora_copy_runtime_dlls(${target})
+-    endif()
+     if(TARGET sqlite3)
+         get_target_property(MKW_SQLITE_TARGET_TYPE sqlite3 TYPE)
+     endif()
+@@ -387,17 +382,6 @@ function(mkw_configure_product target)
+     add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+         "${MKW_DSP_COEFFICIENT_ROM}" "$<TARGET_FILE_DIR:${target}>/dsp_coef.bin" VERBATIM)
+ 
+-    # Aurora imports this portable recipe database into each user's writable
+-    # pipeline cache. Keep the upstream filename so its default resourcesPath
+-    # lookup works without application-specific configuration.
+-    set(MKW_INITIAL_PIPELINE_CACHE
+-        "${MKW_RUNTIME_SOURCE_DIR}/assets/pipeline/initial_pipeline_cache.db")
+-    if(NOT EXISTS "${MKW_INITIAL_PIPELINE_CACHE}")
+-        message(FATAL_ERROR "Missing transferable Aurora pipeline cache: ${MKW_INITIAL_PIPELINE_CACHE}")
+-    endif()
+-    add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+-        "${MKW_INITIAL_PIPELINE_CACHE}"
+-        "$<TARGET_FILE_DIR:${target}>/initial_pipeline_cache.db" VERBATIM)
+ 
+     # Non-Windows TLS (runtime/src/hle/net/network_ssl.cpp's mbed TLS path) needs a trusted root
+     # CA bundle to verify server certificates against - Windows gets this for free from the OS via
+diff --git a/runtime/cmake/RuntimeLibrary.cmake b/runtime/cmake/RuntimeLibrary.cmake
+index b4126e8..a43757f 100644
+--- a/runtime/cmake/RuntimeLibrary.cmake
++++ b/runtime/cmake/RuntimeLibrary.cmake
+@@ -28,7 +28,10 @@ elseif(MKW_PLATFORM_VISIONOS)
+     set(MKW_VISIONOS_CPU "apple-m1" CACHE STRING "AArch64 -mcpu target for the visionOS products")
+     set(MKW_BASELINE_ARCH_FLAG -mcpu=${MKW_VISIONOS_CPU})
+ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+-    set(MKW_BASELINE_ARCH_FLAG -mcpu=native)
++    # Tuna Kart: en Docker con emulación ARM64 "native" sería la CPU de qemu
++    # (con extensiones que el A53 no tiene): para la consola, cortex-a53.
++    set(MKW_AARCH64_CPU "native" CACHE STRING "-mcpu para AArch64 Linux (cortex-a53 en la RG35XX H)")
++    set(MKW_BASELINE_ARCH_FLAG -mcpu=${MKW_AARCH64_CPU})
+ else()
+     set(MKW_BASELINE_ARCH_FLAG "")
  endif()
+@@ -63,8 +66,7 @@ function(mkw_configure_object_target target)
+         "${MKW_RUNTIME_SOURCE_DIR}/src"
+         # Workspace root, so translator output is spelled "generated/<x>.h"
+         # instead of a ../ chain whose depth depends on the includer.
+-        "${MKW_RUNTIME_SOURCE_DIR}/.."
+-        "${MKW_AURORA_DIR}/include")
++        "${MKW_RUNTIME_SOURCE_DIR}/..")
+     # The parent of a translator output tree named by MKW_GENERATED_DIR
+     # (cmake/PublicProducts.cmake), for the targets that include it.
+     if(MKW_GENERATED_PARENT_DIR)
+@@ -78,7 +80,7 @@ endfunction()
+ # scope is PRIVATE for a compiled target and INTERFACE for the imported archive.
+ function(mkw_runtime_link_dependencies target scope)
+     target_link_libraries(${target} ${scope}
+-        aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
++        mkw::tuna_gfx)
+     target_link_libraries(${target} ${scope} mkw_platform mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls
+         mkw::voicechat)
+     if(MKW_ENABLE_OPENXR)
+diff --git a/runtime/include/gx_guest_write.h b/runtime/include/gx_guest_write.h
+index f9273a1..c9d5bf5 100644
+--- a/runtime/include/gx_guest_write.h
++++ b/runtime/include/gx_guest_write.h
+@@ -132,6 +132,6 @@ inline bool HostRangeToGuest(const void* hostBase, uint64_t hostSize, uint32_t g
+ // aurora_initialize; until then (and if guest RAM cannot be resolved) aurora
+ // digests its source bytes on every validation, which is the old behaviour.
+ // Defined in gx_guest_write_hooks.cpp.
+-void InstallAuroraHooks();
++
+ 
+ } // namespace GxGuestWrite
+diff --git a/runtime/src/fiber_manager.cpp b/runtime/src/fiber_manager.cpp
+index a148f8e..e402eed 100644
+--- a/runtime/src/fiber_manager.cpp
++++ b/runtime/src/fiber_manager.cpp
+@@ -1,6 +1,6 @@
+ #include "fiber_manager.h"
+ #if defined(__ANDROID__)
+-#include "aurora_events.h"
++#include "tuna_events.h"  // Tuna Kart: antes aurora_events.h
+ #endif
+ #include "memory.h"
+ #include "abi_bridge.h"
+@@ -424,7 +424,7 @@ void GuestFiberManager::SwitchToThread(uint32_t guestThreadAddr, CpuContext* cpu
+ #if defined(__ANDROID__)
+     // A guest thread running on its own stack may have deferred an SDL event
+     // poll to the scheduler stack; service it now if that is where we are.
+-    ServicePendingAuroraEventsOnScheduler();
++    TunaEvents_Service();  // Tuna Kart: salir si el hilo principal lo pidió
+ #endif
+ 
+     // When we return here, the fiber that issued SwitchToThread has resumed.
 diff --git a/runtime/src/hle/os/os_cache.cpp b/runtime/src/hle/os/os_cache.cpp
 index bee9022..36f89f8 100644
 --- a/runtime/src/hle/os/os_cache.cpp
@@ -61,10 +419,18 @@ index bee9022..36f89f8 100644
  // ============================================================================
  // Data cache maintenance (DCInvalidate/Flush/Store)
 diff --git a/runtime/src/hle/sc.cpp b/runtime/src/hle/sc.cpp
-index 22e45dc..f7e34e5 100644
+index 22e45dc..ce6bf7c 100644
 --- a/runtime/src/hle/sc.cpp
 +++ b/runtime/src/hle/sc.cpp
-@@ -53,7 +53,8 @@ PPC_NATIVE_OVERRIDE(801B0220, SCCheckStatus_HLE, uint32_t, (), ());
+@@ -9,7 +9,6 @@
+ #include <cstring>
+ #include "memory.h"
+ #include "runtime_config.h"
+-#include "aurora_events.h"
+ #include "runtime_log.h"
+ 
+ namespace {
+@@ -53,7 +52,8 @@ PPC_NATIVE_OVERRIDE(801B0220, SCCheckStatus_HLE, uint32_t, (), ());
  // Returns: 0 = 4:3, 1 = 16:9
  extern "C" uint32_t SCGetAspectRatio_HLE()
  {
@@ -75,30 +441,37 @@ index 22e45dc..f7e34e5 100644
  
  PPC_NATIVE_OVERRIDE(801B1BE4, SCGetAspectRatio_HLE, uint32_t, (), ());
 diff --git a/runtime/src/hle/vi.cpp b/runtime/src/hle/vi.cpp
-index 9498606..b17fd76 100644
+index 9498606..5d39334 100644
 --- a/runtime/src/hle/vi.cpp
 +++ b/runtime/src/hle/vi.cpp
-@@ -5,7 +5,9 @@
+@@ -3,21 +3,18 @@
+ #include "abi_bridge.h"
+ #include "guest_interrupt_context.h"
  #include "ppc_runtime.h"
- #include "aurora_events.h"
- #include "gx_thread.h"
+-#include "aurora_events.h"
+-#include "gx_thread.h"
 -#include <aurora/imgui.h>
++#include "tuna_events.h"
 +#include "tuna_gx.h"
++#include "tuna_stats.h"
 +#include "tuna_gx_runtime.h"
 +#include "tuna_host.h"
  #include <algorithm>
  #include <array>
- #include "settings_overlay.h"
-@@ -15,8 +17,6 @@
+-#include "settings_overlay.h"
+ #include "fiber_manager.h"
+ #include "platform/host_platform.h"
+ #include "runtime_log.h"
  #include "perf_stats.h"
  #include "runtime_config.h"
- #include "voice_chat.h"
+-#include "voice_chat.h"
 -#include "vr/mkw_vr_first_person.h"
 -#include "vr/mkw_vr_policy.h"
- #include "vr/openxr_integration.h"
+-#include "vr/openxr_integration.h"
  
  #include <dolphin/vi.h>
-@@ -38,8 +38,6 @@
+ 
+@@ -38,8 +35,6 @@
  #include <windows.h>
  #endif
  
@@ -107,18 +480,16 @@ index 9498606..b17fd76 100644
  
  // Forward declaration for OSWakeupThread - used to wake threads on VI retrace queue
  extern "C" void OSWakeupThread_HLE_801aaaa4(CpuContext* ctx);
-@@ -50,22 +48,11 @@ extern "C" int g_gxFrameCount;
+@@ -50,21 +45,10 @@ extern "C" int g_gxFrameCount;
  extern "C" int32_t OS__DisableInterrupts_801a65ac();
  extern "C" int32_t OS__RestoreInterrupts_801a65d4(int32_t level);
  
 -// Aurora frame cycle tracking - needs external linkage for the GX HLE
 -// (declared in gx_internal.h, consumed by gx_frame.cpp). We need to call
 -// aurora_begin_frame() before GX commands and aurora_end_frame() after.
-+// Tuna Kart: sin ciclo de cuadro de Aurora. Tuna graba los cuadros al vuelo
-+// (cada uno termina con su copia EFB->XFB) y el VI presenta el más nuevo.
- std::atomic_bool g_auroraFrameActive{false};
- std::atomic_bool g_auroraFrameHadWork{false};
- 
+-std::atomic_bool g_auroraFrameActive{false};
+-std::atomic_bool g_auroraFrameHadWork{false};
+-
 -// GX-thread routine (inline when the thread is off): the aurora frame flags are
 -// written only where aurora's producer runs.
 -static void GxBeginAuroraFrameIfIdle_gx() {
@@ -128,31 +499,66 @@ index 9498606..b17fd76 100644
 -        }
 -    }
 -}
--
++// Tuna Kart: Tuna graba los cuadros al vuelo en este hilo (cada uno termina
++// con su copia EFB->XFB) y el hilo principal (tuna_host_run) dibuja el más
++// nuevo con su vsync. El VI solo lleva el retrace del juego (reloj fijo de
++// 59.94/50 Hz, como TUNA_VI=fijo en Tuna Galaxy) y el negro de VISetBlack.
+ 
  namespace {
  
- using namespace std::chrono_literals;
-@@ -347,9 +334,6 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
-         // Process window events (but don't present - that happens in GXCopyDisp)
-         UpdateAuroraAndProcessEvents();
+@@ -176,7 +160,7 @@ std::chrono::microseconds IntervalForFormat(uint32_t tvFormat) {
+     return tvFormat == 1 ? 20000us : 16666us;
+ }
  
+-// Shared busy-wait budget for deadline-precise sleeps (matches Aurora's
++// Shared busy-wait budget for deadline-precise sleeps (as in WiiCompiled's
+ // presenter spin window). Larger windows burn a core for no visible gain.
+ constexpr std::chrono::microseconds kFinalSpinWindow{500};
+ 
+@@ -281,11 +265,11 @@ static std::atomic<bool> s_inAdvanceRetrace{false};
+ 
+ // Set while VI_HLE_PresentFrame runs its seal/pace/pre-warm sequence. Guest callbacks
+ // serviced during that window (pace-loop alarms, GX timing polls) still see the stale
+-// hasValidXfb/g_auroraFrameActive flags; a retrace-context present fired from them would
++// hasValidXfb flags; a retrace-context present fired from them would
+ // end the freshly pre-warmed empty frame and show it as a black frame group.
+ static std::atomic<bool> s_presentSequenceActive{false};
+ 
+-void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool serviceAurora) {
++void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool serviceHost) {
+     // Prevent re-entry - this can happen if OSWakeupThread triggers SelectThread
+     // which goes idle and calls ProcessTimerEvents again
+     if (s_inAdvanceRetrace.exchange(true)) {
+@@ -343,18 +327,9 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
+         OSWakeupThread_HLE_801aaaa4(ctx);
+     }
+ 
+-    if (serviceAurora) {
+-        // Process window events (but don't present - that happens in GXCopyDisp)
+-        UpdateAuroraAndProcessEvents();
+-
 -        // Start a new Aurora frame if one isn't already active. The attempt runs
 -        // where aurora's producer runs; the viewport policy stays on this thread.
 -        GxThread::Post(&GxBeginAuroraFrameIfIdle_gx);
-         ApplyPendingMkwDynamicAspectSurface();
-         // XR runtime loss and encoded-work stalls request producer-owned
-         // teardown. Service it on every retrace, including startup, pause, and
-@@ -372,28 +356,21 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
+-        ApplyPendingMkwDynamicAspectSurface();
+-        // XR runtime loss and encoded-work stalls request producer-owned
+-        // teardown. Service it on every retrace, including startup, pause, and
+-        // minimized-window paths that may never reach a successful present.
+-        mkw::vr::OpenXRServiceProducerFrameBoundary();
++    if (serviceHost) {
++        // Salir si el hilo principal lo pidió (ventana, SIGTERM).
++        TunaEvents_Service();
+     }
+ 
+     if (ctx) {
+@@ -372,36 +347,17 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
          }
      }
  
 -    // VISetBlack(TRUE) keeps frame submission running but shows only the clear color: GX render work is
 -    // skipped and Aurora's end_frame() clears to black, matching the hardware manual's "signal continues,
 -    // pixels go black" behavior. When not black, submission waits for hasXfbReady (GXCopyDisp done).
-+    // Tuna Kart: en cada retrace se presenta el cuadro más nuevo que grabó
-+    // Tuna (termina en la copia EFB->XFB del juego); si no hay uno nuevo, la
-+    // pantalla conserva el anterior. VISetBlack(TRUE) presenta negro.
-     if (serviceAurora && !s_presentSequenceActive.load(std::memory_order_acquire)) {
+-    if (serviceAurora && !s_presentSequenceActive.load(std::memory_order_acquire)) {
 -        const bool frameActive = g_auroraFrameActive.load(std::memory_order_acquire);
 -        const bool xfbMatches = (readyXfb != 0 && readyXfb == currentFb);
 -        const bool shouldPresentXfb = hasXfbReady && !isBlack && xfbMatches;
@@ -163,17 +569,7 @@ index 9498606..b17fd76 100644
 -            if (!isBlack || settings_overlay::StartupScreenVisible()) {
 -                // Normal presentation: draw overlay on top of GX content
 -                settings_overlay::Draw();
-+        if (isBlack) {
-+            VI_HLE_PresentFrame(false, false);
-+        } else {
-+            // Lo que el juego dejó en la FIFO (su copia al XFB) entra al cuadro.
-+            tuna_gx_flush();
-+            static uint64_t s_lastTunaFrame = 0;
-+            const uint64_t recorded = tuna_gx_recording_frame();
-+            if (recorded != s_lastTunaFrame) {
-+                s_lastTunaFrame = recorded;
-+                VI_HLE_PresentFrame(true, false);
-             }
+-            }
 -            // Outside startup, VI black remains a pure black presentation.
 -            // Unpaced: this present already runs in retrace context.
 -            VI_HLE_PresentFrame(shouldPresentXfb, false);
@@ -181,10 +577,41 @@ index 9498606..b17fd76 100644
 -            // GX work is in progress but frame not complete - just poll window events
 -            // Don't call aurora_end_frame() as that would present incomplete work
 -            UpdateAuroraAndProcessEvents();
-         }
+-        }
++    // Tuna Kart: lo que el juego dejó en la FIFO (su copia al XFB) entra al
++    // cuadro grabado; el hilo principal lo toma en su siguiente refresco.
++    if (serviceHost && !s_presentSequenceActive.load(std::memory_order_acquire)) {
++        VI_HLE_PresentFrame(!isBlack, false);
      }
  
-@@ -504,11 +481,6 @@ namespace {
+     // Clear re-entry guard
+     s_inAdvanceRetrace.store(false);
+ }
+ 
+-bool AdvanceDueRetraces(CpuContext* ctx, int maxToProcess, bool serviceAurora)
++bool AdvanceDueRetraces(CpuContext* ctx, int maxToProcess, bool serviceHost)
+ {
+     bool advancedAny = false;
+ 
+@@ -420,7 +376,7 @@ bool AdvanceDueRetraces(CpuContext* ctx, int maxToProcess, bool serviceAurora)
+         }
+ 
+ 
+-        AdvanceRetrace(ctx, target, serviceAurora);
++        AdvanceRetrace(ctx, target, serviceHost);
+         advancedAny = true;
+     }
+ 
+@@ -466,7 +422,7 @@ void VI_HLE_ProcessRetracesDeferred(int maxToProcess) {
+ 
+     // Host renderer ownership is not a guest critical section. Deliver due VI
+     // callbacks at wall-clock cadence while suppressing thread switches and
+-    // all recursive Aurora/event work until the native GX call has unwound.
++    // all recursive host/event work until the native GX call has unwound.
+     OS_HLE_BeginDeferredGuestCallbacks();
+     try {
+         AdvanceDueRetraces(cpu, maxToProcess, false);
+@@ -504,11 +460,6 @@ namespace {
  // already elapse while this frame was being produced?". Producer-thread only.
  uint32_t s_lastPacedRetraceCount = ~0u;
  
@@ -196,7 +623,7 @@ index 9498606..b17fd76 100644
  // Sleeps to the same VI retrace boundary VIWaitForRetrace targets, servicing alarms every 1 ms so audio
  // DMA and timers keep running, then delivers that retrace so guest logic starts exactly on the grid.
  void PaceToRetraceBoundary(Clock::time_point deadline) {
-@@ -534,110 +506,11 @@ void PaceToRetraceBoundary(Clock::time_point deadline) {
+@@ -534,110 +485,12 @@ void PaceToRetraceBoundary(Clock::time_point deadline) {
      VI_HLE_ProcessRetracesDeferred(1);
  }
  
@@ -304,13 +731,14 @@ index 9498606..b17fd76 100644
 -// Single owner of the Aurora frame presentation sequence: seals the active frame, optionally paces the
 -// producer to the VI retrace boundary, and pre-warms the next frame. Paced from GXCopyDisp; unpaced for
 -// the retrace-context black/boot present path in AdvanceRetrace.
-+// Tuna Kart: presenta en la ventana del host de Tuna. Con paceToRetrace
-+// espera al siguiente límite de retrace (como el camino de GXCopyDisp de
-+// WiiCompiled) si en este cuadro no pasó ninguno.
++// Tuna Kart: cierra la parte del cuadro que toca al hilo del juego: vacía la
++// FIFO hacia Tuna (la copia al XFB publica el cuadro) y avisa al host si la
++// pantalla va en negro. Dibujar es del hilo principal. Con paceToRetrace
++// espera al siguiente límite de retrace si en este cuadro no pasó ninguno.
  void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
      if (s_presentSequenceActive.exchange(true, std::memory_order_acq_rel)) {
          return;
-@@ -645,114 +518,35 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
+@@ -645,114 +498,42 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
      struct SequenceGuard {
          ~SequenceGuard() { s_presentSequenceActive.store(false, std::memory_order_release); }
      } sequenceGuard;
@@ -318,9 +746,16 @@ index 9498606..b17fd76 100644
 -    bool paceThisFrame = false;
 -    GxPresentRecord record;
 +
-+    if (tuna_host_present(presentedXfb ? 0 : 1)) {
-+        ++g_gxFrameCount;
-+        PerfStats::OnFramePresented();
++    tuna_host_set_black(presentedXfb ? 0 : 1);
++    if (presentedXfb) {
++        tuna_gx_flush();
++        static uint64_t s_lastTunaFrame = 0;
++        const uint64_t recorded = tuna_gx_recording_frame();
++        if (recorded != s_lastTunaFrame) {
++            s_lastTunaFrame = recorded;
++            ++g_gxFrameCount;
++            PerfStats::OnFramePresented();
++        }
 +    }
 +
      if (paceToRetrace) {
@@ -381,7 +816,7 @@ index 9498606..b17fd76 100644
 -        // schedule grid is gone, so the anchor cursor must not constrain the
 -        // next paced frame.
 -        s_lastPresentAnchorNanos = 0;
--    }
+     }
 -
 -    mkw::vr::OpenXRServiceProducerFrameBoundary();
 -    const SceneAnchorPublication anchor = PublishVrSceneAnchor();
@@ -420,7 +855,7 @@ index 9498606..b17fd76 100644
 -        PaceToRetraceBoundary(paceDeadline);
 -        std::lock_guard<std::mutex> lock(g_viMutex);
 -        s_lastPacedRetraceCount = g_vi.retraceCount;
-     }
+-    }
 -    settings_overlay::AdvancePresentedFrame();
 -    PerfStats::OnFramePresented();
      if (presentedXfb) {
@@ -431,17 +866,83 @@ index 9498606..b17fd76 100644
 -    // The GX thread begins the next frame right after the seal; the window's
 -    // thread pumps events, applies any surface change and starts the next
 -    // ImGui frame for the overlay.
-     UpdateAuroraAndProcessEvents();
+-    UpdateAuroraAndProcessEvents();
 -    ApplyPendingMkwDynamicAspectSurface();
 -    aurora_imgui_host_frame_begin();
++    TunaEvents_Service();
  }
  
  // -----------------------------------------------------------------------------
+@@ -876,7 +657,7 @@ PPC_NATIVE_OVERRIDE_VOID(801BAD38, VIGetDTVStatus_HLE_801bad38, (CpuContext* ctx
+ extern "C" void VIConfigure_HLE_801b9f6c(CpuContext* ctx)
+ {
+     // One read of the guest GXRenderModeObj serves both the VI pending state and
+-    // aurora, rather than unpacking the same 0x39 bytes twice.
++    // the host, rather than unpacking the same 0x39 bytes twice.
+     const uint32_t renderModePtr = ctx ? ctx->gpr[3] : 0;
+     GXRenderModeObj renderMode{};
+     if (!ReadGuestRenderModeObj(renderModePtr, renderMode)) {
+@@ -906,7 +687,7 @@ extern "C" void VIConfigure_HLE_801b9f6c(CpuContext* ctx)
+             renderMode.xfbHeight != 0 ? renderMode.xfbHeight : renderMode.efbHeight;
+     }
+ 
+-    ::VIConfigure(&renderMode);
++    // Tuna Kart: el modo de video lo decide el host (EFB y pantalla).
+ 
+     ViSetR3(ctx, 0);
+ }
+@@ -1053,18 +834,37 @@ extern "C" void VIWaitForRetrace_HLE_801b99ec(CpuContext* ctx)
+             retraceCount = g_vi.retraceCount;
+         }
+ 
+-        do {
+-            cpu->gpr[3] = kViRetraceQueueAddr;
+-            OSSleepThread_HLE_801aa9b8(cpu);
+-
+-            {
+-                std::lock_guard<std::mutex> lock(g_viMutex);
+-                EnsureInitializedLocked();
+-                if (g_vi.retraceCount != retraceCount) {
++        // Tuna Kart: freno como en Tuna Galaxy. Si el renderer va
++        // TUNA_SYNC_LAG (3) cuadros atrasado, el juego espera hasta 3
++        // retraces más: grabar cuadros que nadie va a dibujar es CPU tirada,
++        // y esperar en VIWaitForRetrace deja correr a los otros hilos del
++        // juego (carga, audio). TUNA_SYNC=0 lo apaga.
++        int waits = 1;
++        if (port_tuna_renderer_lag() >= port_tuna_sync_lag()) {
++            waits = 4;
++            port_tuna_note_wait();
++        }
++        for (int w = 0; w < waits; ++w) {
++            if (w > 0) {
++                if (port_tuna_renderer_lag() < port_tuna_sync_lag()) {
+                     break;
+                 }
++                std::lock_guard<std::mutex> lock(g_viMutex);
++                retraceCount = g_vi.retraceCount;
+             }
+-        } while (true);
++            do {
++                cpu->gpr[3] = kViRetraceQueueAddr;
++                OSSleepThread_HLE_801aa9b8(cpu);
++
++                {
++                    std::lock_guard<std::mutex> lock(g_viMutex);
++                    EnsureInitializedLocked();
++                    if (g_vi.retraceCount != retraceCount) {
++                        break;
++                    }
++                }
++            } while (true);
++        }
+ 
+         OS__RestoreInterrupts_801a65d4(irqState);
+     } else {
 diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
-index b7044de..c8be00d 100644
+index b7044de..7dc0425 100644
 --- a/runtime/src/main.cpp
 +++ b/runtime/src/main.cpp
-@@ -64,7 +64,8 @@
+@@ -64,11 +64,14 @@
  #include "guest_flat_memory.h"
  #include "gx_guest_write.h"
  #include "gx_thread.h"
@@ -451,7 +952,14 @@ index b7044de..c8be00d 100644
  #include "memory.h"
  #include "system_bridge.h"
  #include "ppc_runtime.h"
-@@ -81,9 +82,6 @@
+-#include "aurora_events.h"
++#include "tuna_events.h"
++#include "tuna_stats.h"
++#include <pthread.h>
+ #include "wii_remote_input.h"
+ #include "discord_presence.h"
+ #include "voice_chat.h"
+@@ -81,9 +84,6 @@
  #include "runtime_product.h"
  #include "recomp_mod_loader.h"
  #include "vr/openxr_integration.h"
@@ -461,7 +969,81 @@ index b7044de..c8be00d 100644
  
  #if defined(__ANDROID__)
  #include <android/log.h>
-@@ -957,17 +955,6 @@ void WriteCrashArtifacts(std::string_view reason, std::string_view extraDetails,
+@@ -100,8 +100,6 @@
+ #endif
+ #include <dolphin/vi.h>
+ 
+-// Defined in `runtime/src/hle/vi.cpp` (used by GX/VI HLE).
+-extern std::atomic_bool g_auroraFrameActive;
+ extern "C" int g_gxFrameCount;
+ extern "C" const char* DVDResolveHostPathForTest(const char* dvdPath);
+ bool OS_HLE_InterruptsEnabled() noexcept;
+@@ -111,13 +109,40 @@ namespace {
+ // Defined below, beside the fatal-log machinery.
+ std::string FormatHostStackTrace(unsigned framesToSkip = 0);
+ 
+-void ServiceGuestTimingDuringAuroraFrameWait() {
+-    // Aurora can block inside FIFO drains before control returns to GX HLE, for as long as a
+-    // whole display period. Keep VI retraces, alarms and audio moving at wall-clock cadence here
+-    // while still suppressing guest rescheduling and recursive Aurora work.
+-    VI_HLE_ProcessRetracesDeferred(8);
+-    OS_HLE_ProcessAlarmsDeferred(8);
+-    Audio_HLE_PollDeferred();
++// Tuna Kart: el hilo principal (SDL2) le pasa los eventos y los mandos a
++// hle/input/pad.cpp en cada vuelta de tuna_host_run.
++void TunaHostEvent(const void* sdlEvent, void*) {
++    TunaInput_HandleSdlEvent(*static_cast<const SDL_Event*>(sdlEvent));
++}
++void TunaHostInput(void*) {
++    TunaInput_PollMainThread();
++}
++
++// El juego corre en su propio hilo (como en Tuna Galaxy) con pila holgada:
++// el planificador del runtime y lo que no corre en fibras usan esta pila.
++void RunOnGameThread(void (*body)(void*), void* arg) {
++    pthread_attr_t attr;
++    pthread_attr_init(&attr);
++    pthread_attr_setstacksize(&attr, 64u << 20);
++    struct Start {
++        void (*body)(void*);
++        void* arg;
++    };
++    static Start start;
++    start = {body, arg};
++    pthread_t thread;
++    if (pthread_create(&thread, &attr, [](void* p) -> void* {
++            auto* st = static_cast<Start*>(p);
++            st->body(st->arg);
++            return nullptr;
++        }, &start) != 0) {
++        pthread_attr_destroy(&attr);
++        body(arg);  // sin hilo: en este (no debería pasar)
++        return;
++    }
++    pthread_attr_destroy(&attr);
++    // El hilo del juego no se espera aquí: tuna_host_run lo vigila.
++    pthread_detach(thread);
+ }
+ 
+ void GxThreadFrameLog(char* buffer, uint32_t bufferSize, double windowSeconds, uint32_t frames) {
+@@ -189,7 +214,6 @@ extern const char* const kMkwSetupVersion;
+ namespace {
+ 
+ std::string g_lastEntryLabel;
+-std::atomic_bool g_auroraInitialized{false};
+ std::atomic_flag g_abortSignalHandled = ATOMIC_FLAG_INIT;
+ std::atomic_bool g_fatalErrorReported{false};
+ std::atomic_bool g_fatalPopupShown{false};
+@@ -737,7 +761,7 @@ std::string FormatHostStackTrace(unsigned framesToSkip) {
+ #elif defined(__ANDROID__)
+     // No DbgHelp here: _Unwind_Backtrace walks the calling thread (an abort handler included,
+     // through the signal frame) and dladdr names what a dynamic symbol table exports. Everything
+-    // else, the runtime's, Aurora's and the translated functions alike, is named offline from the
++    // else, the runtime's, Tuna's and the translated functions alike, is named offline from the
+     // module offset: the library keeps its full symbol table. The translated-function registry is
+     // not asked, since it attributes any address to the nearest translated function before it.
+     // The process is ending, so the strict async-signal-safety these calls lack does not matter.
+@@ -957,17 +981,6 @@ void WriteCrashArtifacts(std::string_view reason, std::string_view extraDetails,
  
  namespace {
  
@@ -479,7 +1061,34 @@ index b7044de..c8be00d 100644
  const TranslatedFunctionInfo* ResolveEntry() {
      const auto* entry = TranslatedFunctionRegistry::FindByAddressPtr(kDefaultEntryAddress);
      if (!entry) {
-@@ -1507,11 +1494,9 @@ int RuntimeMain(int argc, char** argv) {
+@@ -1360,7 +1373,7 @@ void AbortSignalHandler(int signum) {
+     SteamInputLayout::Release();
+ 
+     ShowRuntimeFatalPopup("a fatal internal error occurred",
+-                          "The process called abort while running the game or Aurora renderer.\n\n"
++                          "The process called abort while running the game or the Tuna renderer.\n\n"
+                           "This usually means an unimplemented function, failed renderer assertion, "
+                           "or another unrecoverable runtime condition was reached.");
+ 
+@@ -1372,7 +1385,7 @@ void AbortSignalHandler(int signum) {
+     }
+ 
+     // The handler runs on the thread that called abort(), so its stack names the assertion or
+-    // renderer path that gave up (an Aurora fatal log line, when there was one, is in console.log).
++    // renderer path that gave up (a Tuna renderer log line, when there was one, is in console.log).
+     const std::string hostStack = FormatHostStackTrace(1);
+     const std::string details = hostStack.empty() ? std::string{} : "\n" + hostStack;
+     WriteFatalLogImpl("sigabrt", details);
+@@ -1460,7 +1473,7 @@ static void TerminateHandler() {
+     std::_Exit(EXIT_FAILURE);
+ }
+ 
+-// Runtime entry point: loads the configuration, brings up aurora and runs the game.
++// Runtime entry point: loads the configuration, brings up the Tuna host and runs the game.
+ int RuntimeMain(int argc, char** argv) {
+     // Must run before the transcript duplicates stdout/stderr: it decides what
+     // those descriptors are mirrored to now that the products are GUI-subsystem.
+@@ -1507,11 +1520,9 @@ int RuntimeMain(int argc, char** argv) {
          SystemBridge::Initialize();
          TranslatedFunctionRegistry::Finalize();
  
@@ -488,13 +1097,13 @@ index b7044de..c8be00d 100644
 -        // This is required for GX commands (like texture loading) to work.
 -        AuroraConfig auroraConfig = {};
 -        auroraConfig.appName = RuntimeProduct::Active().displayName.data();
-+        // Tuna Kart: la ventana SDL2 + GLES 3.2 de Tuna en lugar de Aurora.
-+        // El juego graba sus comandos GX con Tuna (hle/gx_tuna) y el VI
-+        // presenta cada cuadro aquí (vi.cpp).
++        // Tuna Kart: el host de Tuna (ventana SDL2 + GLES 3.2, mandos, render
++        // en el hilo principal). El juego graba sus comandos GX con Tuna
++        // (hle/gx_tuna) y el hilo principal dibuja cada cuadro grabado.
          const auto applicationDataDirectory = RuntimeConfigFile::ApplicationDataDirectory();
          const auto rendererCacheDirectory = applicationDataDirectory / "Cache";
          std::error_code rendererPathError;
-@@ -1521,173 +1506,39 @@ int RuntimeMain(int argc, char** argv) {
+@@ -1521,206 +1532,108 @@ int RuntimeMain(int argc, char** argv) {
                        << RuntimeConfigFile::PathToUtf8(rendererCacheDirectory) << ": "
                        << rendererPathError.message() << std::endl;
          }
@@ -560,8 +1169,10 @@ index b7044de..c8be00d 100644
 -            {"auto", BACKEND_AUTO}, {"d3d12", BACKEND_D3D12}, {"vulkan", BACKEND_VULKAN},
 -        }};
 -
-+        const std::string shaderCachePath =
-+            RuntimeConfigFile::PathToUtf8(rendererCacheDirectory / "tuna_gles_programs.bin");
++        // TUNA_CACHE (el lanzador de PortMaster) gana a la carpeta del runtime.
++        const std::string shaderCacheDir = std::getenv("TUNA_CACHE") && *std::getenv("TUNA_CACHE")
++            ? std::string(std::getenv("TUNA_CACHE"))
++            : RuntimeConfigFile::PathToUtf8(rendererCacheDirectory);
 +        TunaHostConfig hostConfig{};
 +        hostConfig.title = RuntimeProduct::Active().displayName.data();
 +        hostConfig.width = static_cast<int>(RuntimeConfigFile::WindowWidth(640));
@@ -646,8 +1257,11 @@ index b7044de..c8be00d 100644
 -#if !defined(__ANDROID__)
 -        // A desktop Steam client's controller layout; the Quest has neither Steam nor its layouts.
 +        hostConfig.vsync = RuntimeConfigFile::Vsync() ? 1 : 0;
-+        hostConfig.efbScale = std::max(1, static_cast<int>(std::lround(RuntimeConfigFile::ResolutionMultiplier(1.0f))));
-+        hostConfig.shaderCachePath = shaderCachePath.c_str();
++        // TUNA_SCALE gana a resolution_multiplier de Config.toml (0 = el host lo lee).
++        hostConfig.efbScale = std::getenv("TUNA_SCALE")
++            ? 0
++            : std::max(1, static_cast<int>(std::lround(RuntimeConfigFile::ResolutionMultiplier(1.0f))));
++        hostConfig.cacheDir = shaderCacheDir.c_str();
          if (!g_headless) {
 -            SteamInputLayout::Initialize(RuntimeConfigFile::SteamInputOverrideEnabled(),
 -                                         RuntimeConfigFile::SteamInputAppId());
@@ -678,35 +1292,121 @@ index b7044de..c8be00d 100644
 +                  << ", vsync " << (hostConfig.vsync ? "sí" : "no")
 +                  << ", SCGetAspectRatio=" << (RuntimeConfigFile::WidescreenEnabled(false) ? 1 : 0)
                    << std::endl;
-         g_auroraInitialized.store(true, std::memory_order_release);
+-        g_auroraInitialized.store(true, std::memory_order_release);
  
 -        if (openxrStartup == mkw::vr::OpenXRStartupResult::Prepared &&
 -            !mkw::vr::OpenXRStartAfterAurora(auroraInfo.backend)) {
 -            const std::string error = mkw::vr::OpenXRLastError();
 -            if (RuntimeConfigFile::VrRequired(false)) {
 -                throw std::runtime_error("OpenXR graphics binding failed: " + error);
--            }
++        // Tuna Kart: como en Tuna Galaxy, el juego corre en su propio hilo
++        // (con sus fibras) y el hilo principal es del host de Tuna: eventos,
++        // mandos, render del último cuadro grabado y vsync (tuna_host_run).
++        struct GameRun {
++            std::string* currentEntryLabel = nullptr;
++            std::exception_ptr error;
++            volatile int done = 0;
++        } game;
++        game.currentEntryLabel = &currentEntryLabel;
++        auto gameBody = [](void* p) {
++            auto* g = static_cast<GameRun*>(p);
++            port_tuna_prof_thread("juego");
++            try {
++                auto entry = ResolveEntry();
++                InitializePersistentCpuContext();
++                auto& cpu = GetPersistentCpuContext();
++                SeedCpuContext(cpu);
++
++                // Initialize the fiber-based threading system
++                Fiber::GuestFiberManager::Initialize();
++
++                CpuContextScope cpuScope(&cpu);
++
++                std::string label = entry->name;
++                if (label.empty()) {
++                    std::ostringstream oss;
++                    oss << "0x" << std::hex << entry->address;
++                    label = oss.str();
++                }
++                *g->currentEntryLabel = label;
++                g_lastEntryLabel = label;
++
++                InvokeIndirectCpu(entry->address, &cpu);
++                const uint32_t result = cpu.gpr[3];
++                RT_LOG(RT_TAG_RUNTIME) << label << " => 0x" << std::hex << result << std::dec << " (" << result << ")" << std::endl;
++            } catch (...) {
++                g->error = std::current_exception();
++            }
++            Fiber::GuestFiberManager::Shutdown();
++            g->done = 1;
++        };
++        if (g_headless) {
++            gameBody(&game);
++        } else {
++            tuna_host_set_event_callback(&TunaHostEvent, nullptr);
++            tuna_host_set_input_callback(&TunaHostInput, nullptr);
++            RunOnGameThread(gameBody, &game);
++            if (tuna_host_run(&game.done)) {
++                // Cerrar la ventana / SIGTERM: salida normal, con el juego
++                // todavía corriendo en su hilo (sin destructores).
++                RT_LOG(RT_TAG_RUNTIME) << "saliendo" << std::endl;
++                SetRuntimeExitCodeImpl(0);
++                std::fflush(nullptr);
++                std::_Exit(EXIT_SUCCESS);
+             }
 -            RT_LOG(RT_TAG_RUNTIME)
 -                << "OpenXR graphics binding failed; continuing with the desktop mirror: "
 -                << error << std::endl;
--        }
+         }
 -
-         auto entry = ResolveEntry();
-         InitializePersistentCpuContext();
-         auto& cpu = GetPersistentCpuContext();
-@@ -1718,7 +1569,8 @@ int RuntimeMain(int argc, char** argv) {
-         GxThread::Stop();
-         mkw::vr::OpenXRShutdownBeforeAurora();
+-        auto entry = ResolveEntry();
+-        InitializePersistentCpuContext();
+-        auto& cpu = GetPersistentCpuContext();
+-        SeedCpuContext(cpu);
+-        
+-        // Initialize the fiber-based threading system
+-        Fiber::GuestFiberManager::Initialize();
+-        
+-        CpuContextScope cpuScope(&cpu);
+-
+-        std::string label = entry->name;
+-        if (label.empty()) {
+-            std::ostringstream oss;
+-            oss << "0x" << std::hex << entry->address;
+-            label = oss.str();
++        if (game.error) {
++            std::rethrow_exception(game.error);
+         }
+-        currentEntryLabel = label;
+-        g_lastEntryLabel = currentEntryLabel;
+-
+-        InvokeIndirectCpu(entry->address, &cpu);
+-        const uint32_t result = cpu.gpr[3];
+-        RT_LOG(RT_TAG_RUNTIME) << label << " => 0x" << std::hex << result << std::dec << " (" << result << ")" << std::endl;
+-        
+-        // Shutdown fiber system
+-        Fiber::GuestFiberManager::Shutdown();
+-        WindowPlacementPersistence::Flush(true);
++
+         SteamInputLayout::Release();
+-        GxThread::Stop();
+-        mkw::vr::OpenXRShutdownBeforeAurora();
          physical_wheel::Shutdown();
 -        aurora_shutdown();
 +        TunaInput_Shutdown();
 +        tuna_host_shutdown();
          DiscordPresence::Shutdown();
-         VoiceChat::Shutdown();
+-        VoiceChat::Shutdown();
          SetRuntimeExitCodeImpl(0);
-@@ -1741,7 +1593,8 @@ int RuntimeMain(int argc, char** argv) {
+         ShutdownProcessTranscript();
+         return 0;
+@@ -1737,11 +1650,10 @@ int RuntimeMain(int argc, char** argv) {
+         WriteFatalLogImpl("access_violation", details.str());
+         SetRuntimeExitCodeImpl(1);
+         Fiber::GuestFiberManager::Shutdown();
+-        WindowPlacementPersistence::Flush(true);
          GxThread::Stop();
-         mkw::vr::OpenXRShutdownBeforeAurora();
+-        mkw::vr::OpenXRShutdownBeforeAurora();
          physical_wheel::Shutdown();
 -        aurora_shutdown();
 +        TunaInput_Shutdown();
@@ -714,9 +1414,13 @@ index b7044de..c8be00d 100644
          DiscordPresence::Shutdown();
          VoiceChat::Shutdown();
          ShutdownProcessTranscript();
-@@ -1758,7 +1611,8 @@ int RuntimeMain(int argc, char** argv) {
+@@ -1754,11 +1666,10 @@ int RuntimeMain(int argc, char** argv) {
+         WriteFatalLogImpl("exception");
+         SetRuntimeExitCodeImpl(1);
+         Fiber::GuestFiberManager::Shutdown();
+-        WindowPlacementPersistence::Flush(true);
          GxThread::Stop();
-         mkw::vr::OpenXRShutdownBeforeAurora();
+-        mkw::vr::OpenXRShutdownBeforeAurora();
          physical_wheel::Shutdown();
 -        aurora_shutdown();
 +        TunaInput_Shutdown();
@@ -724,3 +1428,8 @@ index b7044de..c8be00d 100644
          DiscordPresence::Shutdown();
          VoiceChat::Shutdown();
          ShutdownProcessTranscript();
+@@ -1777,4 +1688,3 @@ int main(int argc, char** argv) {
+     return RuntimeMain(argc, argv);
+ }
+ #endif
+-extern "C" bool g_dynamicAspectRatioEnabled = false;

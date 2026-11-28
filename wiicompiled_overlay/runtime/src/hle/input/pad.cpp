@@ -12,10 +12,17 @@
 //   Select -> Z         Start -> Start       cruceta -> cruceta
 //   stick izquierdo -> stick, stick derecho -> C-stick
 // TUNA_PAD_SWAP_AB=1 intercambia A/B y X/Y (mandos con letras de Nintendo).
+// Con TUNA_DEBUG=1, L3 y R3 del puerto 1 son los de depuración de Tuna.
+//
+// Hilos (como en Tuna Galaxy): SDL2 vive en el hilo principal (tuna_host).
+// Ahí TunaInput_PollMainThread lee los mandos en cada vuelta y deja una
+// instantánea; PADRead, en el hilo del juego, solo la copia. La vibración
+// pedida por el juego se aplica en la siguiente vuelta.
 #include "hle_stubs.h"
 #include "memory.h"
 #include "hle/controller_status_contract.h"
 #include "runtime_log.h"
+#include "tuna_host.h"
 #include "tuna_input.h"
 
 #include <SDL.h>
@@ -33,9 +40,15 @@ namespace {
 
 std::atomic<bool> g_rumbleEnabled{true};
 std::mutex g_padMutex;
+// Solo el hilo principal toca g_ports y SDL.
 SDL_GameController* g_ports[PAD_CHANMAX] = {};
 bool g_padInitialized = false;
 bool g_swapAB = false;
+// Instantánea para el hilo del juego (con g_padMutex).
+PADStatus g_snapshot[PAD_CHANMAX] = {};
+uint32_t g_snapshotRumble = 0;
+// Vibración pedida: -1 nada, si no PAD_MOTOR_*.
+std::atomic<int> g_motorRequest[PAD_CHANMAX] = {-1, -1, -1, -1};
 
 SDL_JoystickID InstanceId(SDL_GameController* pad) {
     return pad ? SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) : -1;
@@ -80,18 +93,15 @@ void EnsureInitLocked() {
     g_padInitialized = true;
     const char* swap = std::getenv("TUNA_PAD_SWAP_AB");
     g_swapAB = swap && std::strcmp(swap, "0") != 0;
-    // Los gamepads se leen con SDL_GameControllerUpdate en PADRead aunque
-    // la ventana no tenga el foco (en la PC).
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
-        RT_LOG(RT_TAG_RUNTIME) << "pad: SDL_InitSubSystem(GAMECONTROLLER) falló: " << SDL_GetError() << std::endl;
-        return;
-    }
+    // SDL_INIT_GAMECONTROLLER ya lo inició tuna_host_init.
     if (const char* db = std::getenv("SDL_GAMECONTROLLERCONFIG_FILE")) {
         SDL_GameControllerAddMappingsFromFile(db);
     }
     for (int i = 0; i < SDL_NumJoysticks(); ++i) {
         OpenLocked(i);
+    }
+    for (PADStatus& s : g_snapshot) {
+        s.err = PAD_ERR_NO_CONTROLLER;
     }
 }
 
@@ -180,17 +190,45 @@ void WritePadStatus(uint32_t base, const PADStatus& status) {
 
 } // namespace
 
-// ----------------------------------------------------- eventos de SDL2 --
+// ------------------------------------------------- hilo principal (SDL2) --
 void TunaInput_HandleSdlEvent(const SDL_Event& ev) {
     std::lock_guard<std::mutex> lock(g_padMutex);
-    if (!g_padInitialized) {
-        return;
-    }
+    EnsureInitLocked();
     if (ev.type == SDL_CONTROLLERDEVICEADDED) {
         OpenLocked(ev.cdevice.which);
     } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED) {
         CloseLocked(ev.cdevice.which);
     }
+}
+
+void TunaInput_PollMainThread() {
+    std::lock_guard<std::mutex> lock(g_padMutex);
+    EnsureInitLocked();
+    uint32_t rumble = 0;
+    for (uint32_t port = 0; port < PAD_CHANMAX; ++port) {
+        SDL_GameController* pad = g_ports[port];
+        PADStatus s{};
+        if (pad && SDL_GameControllerGetAttached(pad)) {
+            ReadPortLocked(pad, s);
+            if (SDL_GameControllerHasRumble(pad)) {
+                rumble |= PAD_CHAN0_BIT >> port;
+            }
+            const int motor = g_motorRequest[port].exchange(-1);
+            if (motor == PAD_MOTOR_RUMBLE) {
+                SDL_GameControllerRumble(pad, 0x6000, 0x6000, 1000);
+            } else if (motor >= 0) {
+                SDL_GameControllerRumble(pad, 0, 0, 0);
+            }
+            if (port == 0) {
+                tuna_host_debug_buttons(SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK),
+                                        SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK));
+            }
+        } else {
+            s.err = PAD_ERR_NO_CONTROLLER;
+        }
+        g_snapshot[port] = s;
+    }
+    g_snapshotRumble = rumble;
 }
 
 void TunaInput_Shutdown() {
@@ -215,9 +253,7 @@ extern "C" void PAD_HLE_SetRumbleEnabled(bool enabled)
 
 extern "C" uint32_t PAD__Init_HLE()
 {
-    std::lock_guard<std::mutex> lock(g_padMutex);
-    EnsureInitLocked();
-    return 1u;
+    return 1u;  // los mandos los abre el hilo principal
 }
 PPC_NATIVE_OVERRIDE(801AF2F0, PAD__Init_HLE, uint32_t, (), ());
 
@@ -231,16 +267,12 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
     uint32_t rumbleMask = 0;
     {
         std::lock_guard<std::mutex> lock(g_padMutex);
-        EnsureInitLocked();
-        SDL_GameControllerUpdate();
-        for (uint32_t port = 0; port < PAD_CHANMAX; ++port) {
-            if (g_ports[port] && SDL_GameControllerGetAttached(g_ports[port])) {
-                ReadPortLocked(g_ports[port], statuses[port]);
-                if (SDL_GameControllerHasRumble(g_ports[port])) {
-                    rumbleMask |= PAD_CHAN0_BIT >> port;
-                }
-            } else {
-                statuses[port].err = PAD_ERR_NO_CONTROLLER;
+        if (g_padInitialized) {
+            std::memcpy(statuses, g_snapshot, sizeof(statuses));
+            rumbleMask = g_snapshotRumble;
+        } else {
+            for (PADStatus& s : statuses) {
+                s.err = PAD_ERR_NO_CONTROLLER;
             }
         }
     }
@@ -275,14 +307,7 @@ void PADControlMotor(u32 chan, u32 command)
     if (chan >= PAD_CHANMAX) {
         return;
     }
-    std::lock_guard<std::mutex> lock(g_padMutex);
-    if (SDL_GameController* pad = g_ports[chan]) {
-        if (command == PAD_MOTOR_RUMBLE) {
-            SDL_GameControllerRumble(pad, 0x6000, 0x6000, 1000);
-        } else {
-            SDL_GameControllerRumble(pad, 0, 0, 0);
-        }
-    }
+    g_motorRequest[chan].store(static_cast<int>(command));
 }
 extern "C" void PAD__ControlMotor_HLE(int32_t chan, uint32_t command)
 {

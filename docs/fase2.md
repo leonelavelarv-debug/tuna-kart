@@ -130,6 +130,27 @@ bash scripts/translate.sh                      # de nuevo, con la copia 0.3.0
 bash scripts/build_runtime.sh                  # sale build-runtime-x86_64/WiiCompiled
 ```
 
+## 0.4.0: Tuna como en Tuna Galaxy, sin nada de Aurora
+
+- `aurora-main` se borra de la copia; los tipos del SDK que usa el runtime
+  están en `runtime/include/dolphin/` (propios), `aurora_events.h` pasa a
+  `tuna_events.h` y CMake enlaza `mkw::tuna_gfx`. Fuera también las ramas
+  de Aurora/Dawn de `CMakeLists.txt` y la caché de pipelines de Dawn.
+- Hilos como Tuna Galaxy: `main.cpp` corre el juego en su propio hilo y el
+  hilo principal queda en `tuna_host_run` (eventos, mandos, update/render,
+  presentación con vsync, log de 10 s, perfil). `vi.cpp` ya no dibuja:
+  vacía la FIFO a Tuna en cada retrace y marca el negro.
+- Mandos: el hilo principal los lee y deja una instantánea; `PADRead` la copia.
+- Freno `TUNA_SYNC_LAG` en `VIWaitForRetrace`; perfilador `TUNA_PROFILE`;
+  L3/R3 con `TUNA_DEBUG`; `TUNA_VS_TEX`, `TUNA_FLIP`, `TUNA_SCALE`,
+  `TUNA_STRETCH`, `TUNA_CACHE`.
+- `-mcpu=cortex-a53` para la consola (`MKW_AARCH64_CPU`), no `native`.
+- Paquete `packaging/portmaster` (modo portátil de WiiCompiled: el lanzador
+  crea `portable.txt` y `UserData/Config.toml` con `dvd_root`),
+  `scripts/build_aarch64.sh` y `scripts/deploy_knulli.ps1`.
+
+Tabla completa en [tuna.md](tuna.md).
+
 ## Lo que falta
 
 - Probarlo con el juego: no se ha ejecutado con una GPU (aquí no hay Mesa).
