@@ -561,6 +561,11 @@ std::string genFragmentShader(const ShaderUid& u) {
     o.w("in float v_viewz;\nin float v_gxz;\nout vec4 o_color;\n");
     if (tunaDebugViews()) o.w("flat in uint v_dbgMidx;\n");
     o.w("vec2 projUv(vec3 t) { return (t.z != 0.0) ? t.xy / t.z : t.xy; }\n");
+    // Tuna Kart: como la GPU de la Wii (y Dolphin), la coordenada normalizada
+    // se lleva a texeles con la escala de su generador (SU_SSIZE/TSIZE) y se
+    // muestrea con el tamaño de la textura. Casi siempre coinciden; Mario Kart
+    // Wii la duplica para los ojos (textura de media cara en espejo).
+    o.w("vec2 suUv(vec2 uv, vec2 su, vec4 ts) { return vec2(su.x > 0.0 ? uv.x * su.x * ts.z : uv.x, su.y > 0.0 ? uv.y * su.y * ts.w : uv.y); }\n");
     o.w("int idot(ivec3 a, ivec3 b) { ivec3 t = a * b; return t.x + t.y + t.z; }\n");
     if (u.cutaway) {
         o.w("in vec3 v_eye;\n");
@@ -589,6 +594,7 @@ std::string genFragmentShader(const ShaderUid& u) {
     o.w("  vec4 fogRange = st[v_pix + 11u];\n");
     o.w("  vec4 texSize[8];\n  for (int i = 0; i < 8; i++) texSize[i] = st[v_pix + 12u + uint(i)];\n");
     o.w("  vec4 indMtx[6];\n  for (int i = 0; i < 6; i++) indMtx[i] = st[v_pix + 20u + uint(i)];\n");
+    o.w("  vec2 tcS[8];\n  for (int i = 0; i < 4; i++) { vec4 q = st[v_pix + 27u + uint(i)]; tcS[2 * i] = q.xy; tcS[2 * i + 1] = q.zw; }\n");
     o.w("  ivec4 prev = ivec4(round(tevReg[0] * 255.0));\n  ivec4 c0 = ivec4(round(tevReg[1] * 255.0));\n");
     o.w("  ivec4 c1 = ivec4(round(tevReg[2] * 255.0));\n  ivec4 c2 = ivec4(round(tevReg[3] * 255.0));\n");
     o.w("  ivec4 tex = ivec4(0);\n  ivec4 ras = ivec4(0);\n  ivec3 kc = ivec3(0);\n  int ka = 0;\n");
@@ -606,8 +612,8 @@ std::string genFragmentShader(const ShaderUid& u) {
         uint32_t scale = (u.indScale[s / 2] >> ((s & 1) * 8)) & 0xFF;
         uint32_t scaleS = scale & 15, scaleT = (scale >> 4) & 15;
         if (coord < u.numTexGens) {
-            o.w("  vec3 ind%u = floor(texture(s_tex%u, projUv(v_tex%u) / vec2(%.1f, %.1f), texSize[%u].x).abg * 255.0 + 0.5);\n", s, map, coord,
-                (double)(1u << (scaleS & 15)), (double)(1u << (scaleT & 15)), map);
+            o.w("  vec3 ind%u = floor(texture(s_tex%u, suUv(projUv(v_tex%u), tcS[%u], texSize[%u]) / vec2(%.1f, %.1f), texSize[%u].x).abg * 255.0 + 0.5);\n",
+                s, map, coord, coord, map, (double)(1u << (scaleS & 15)), (double)(1u << (scaleT & 15)), map);
         } else {
             o.w("  vec3 ind%u = vec3(0.0);\n", s);
         }
@@ -627,7 +633,7 @@ std::string genFragmentShader(const ShaderUid& u) {
         std::string uv = "vec2(0.0)";
         if (coord < u.numTexGens) {
             char b[64];
-            snprintf(b, sizeof(b), "projUv(v_tex%u)", coord);
+            snprintf(b, sizeof(b), "suUv(projUv(v_tex%u), tcS[%u], texSize[%u])", coord, coord, map);
             uv = b;
         }
         // Tuna Kart: texturas indirectas completas, como la GPU de la Wii (y
@@ -646,7 +652,7 @@ std::string genFragmentShader(const ShaderUid& u) {
         if (u.numIndStages) {
             char base[96];
             if (coord < u.numTexGens) {
-                snprintf(base, sizeof(base), "(projUv(v_tex%u) / texSize[%u].zw)", coord, map);
+                snprintf(base, sizeof(base), "(suUv(projUv(v_tex%u), tcS[%u], texSize[%u]) / texSize[%u].zw)", coord, coord, map, map);
             } else {
                 snprintf(base, sizeof(base), "vec2(0.0)");
             }

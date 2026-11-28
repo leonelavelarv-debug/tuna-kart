@@ -118,6 +118,10 @@ struct PixelState {
     float texSize[8][4];     // LOD bias, height, 1/width, 1/height
     float indMtx[3][2][4];   // indirect matrices (rows, scaled)
     float efbSize[4];        // efb width/height for indirect/fog helpers
+    // Tuna Kart: escala de cada coordenada de textura (SU_SSIZE/TSIZE, BP
+    // 0x30..0x3F: tamaño menos 1), dos coordenadas por vec4 (s0, t0, s1, t1);
+    // 0 si el registro no se escribió.
+    float tcScale[4][4];
 };
 
 struct alignas(16) EyeBlock {

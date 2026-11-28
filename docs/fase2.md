@@ -463,8 +463,30 @@ difieren al dibujar (el shader usa los de XF).
 
 No hace falta volver a traducir.
 
+## 0.4.16: la escala de las coordenadas de textura (el ojo)
+
+El log de la 0.4.15 resolvió el ojo: en la zona de los ojos la matriz de
+textura es la identidad (índice 60) y las coordenadas van de 0 a 1 con el
+centro de la cara en 0.5. En la GPU de la Wii la coordenada normalizada se
+lleva a texeles con la escala de su generador (registros SU_SSIZE/TSIZE, BP
+0x30..0x3F, tamaño menos 1), y se muestrea con el tamaño de la textura. Casi
+siempre son iguales; aquí el juego pone la escala al doble del ancho de la
+textura (media cara, 32 de ancho, en espejo): la coordenada efectiva va de 0
+a 2 y el espejo arma la otra mitad con el otro ojo.
+
+Tuna ignoraba esa escala. Ahora, como Dolphin, cada muestreo usa
+`coordenada x escala del generador / tamaño de la textura` (`suUv` en el
+shader, `PixelState::tcScale`), también en las texturas indirectas. Si el
+registro no se escribió (0) se usa la coordenada tal cual.
+
+El log también mostró que los índices de matriz de textura del CP y de XF
+pueden diferir (texgens 1 y 2); el shader sigue usando los de XF, como
+Dolphin.
+
+Los shaders cambian (la caché se rehace). No hace falta volver a traducir.
+
 ## Lo que falta
 
-- El ojo: con el log nuevo.
+- Confirmar el ojo.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).

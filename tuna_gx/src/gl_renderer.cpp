@@ -951,6 +951,11 @@ void Builder::fillPix(PixelState& b) {
     b.efbSize[0] = (float)nativeW;
     b.efbSize[1] = (float)nativeH;
     b.efbSize[2] = b.efbSize[3] = 0.0f;
+    for (int i = 0; i < 8; i++) {
+        const u32 ss = bp[0x30 + i * 2], ts = bp[0x31 + i * 2];
+        b.tcScale[i / 2][(i & 1) * 2 + 0] = (ss & 0xFFFF) ? (float)((ss & 0xFFFF) + 1) : 0.0f;
+        b.tcScale[i / 2][(i & 1) * 2 + 1] = (ts & 0xFFFF) ? (float)((ts & 0xFFFF) + 1) : 0.0f;
+    }
 }
 
 // Tuna Kart (F12): el draw recién agregado al último lote, con el
@@ -1301,8 +1306,8 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
                 trackTevColorWrite(tevReg, tevKonst, reg, v & 0xFFFFFF);
             }
             // Registers that feed the pixel state.
-            if ((reg >= 0x06 && reg <= 0x0E) || (reg >= 0x88 && reg <= 0x8B) || (reg >= 0xA8 && reg <= 0xAB) || (reg >= 0xE0 && reg <= 0xE7) ||
-                (reg >= 0xEE && reg <= 0xF4)) {
+            if ((reg >= 0x06 && reg <= 0x0E) || (reg >= 0x30 && reg <= 0x3F) || (reg >= 0x88 && reg <= 0x8B) || (reg >= 0xA8 && reg <= 0xAB) ||
+                (reg >= 0xE0 && reg <= 0xE7) || (reg >= 0xEE && reg <= 0xF4)) {
                 pixBase = ~0u;
             }
             // Registers in the shader key (makeShaderUid).
