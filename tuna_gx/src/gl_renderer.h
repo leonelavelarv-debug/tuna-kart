@@ -18,6 +18,10 @@ struct EfbTarget {
     int width = 0, height = 0;
 };
 
+// Tuna Kart: el EFB de la GPU de la Wii en píxeles nativos. Un EfbTarget lo
+// cubre entero (por la escala); la copia al XFB toma la parte que se ve.
+constexpr int kEfbW = 640, kEfbH = 528;
+
 // The frame's main 3D camera as recorded by the game (CMD_CAMERA).
 struct CameraInfo {
     bool valid = false;

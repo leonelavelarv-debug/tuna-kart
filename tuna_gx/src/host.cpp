@@ -312,7 +312,7 @@ extern "C" int tuna_host_init(const TunaHostConfig* config) {
     }
     int scale = cfg.efbScale > 0 ? cfg.efbScale : atoi(envOr("TUNA_SCALE", "1").c_str());
     if (scale < 1) scale = 1;
-    sEfb = gpu::renderer().createTarget(640 * scale, 456 * scale);
+    sEfb = gpu::renderer().createTarget(gpu::kEfbW * scale, gpu::kEfbH * scale);
     // KNULLI: la imagen sale derecha sin voltear (TUNA_FLIP=1 si sale de cabeza).
     sFlip = envOr("TUNA_FLIP", "0") != "0";
     port_log("host: pantalla %dx%d%s, EFB %dx%d, vsync %s, volteo %s", sScreenW, sScreenH, cfg.fullscreen ? " (completa)" : "",

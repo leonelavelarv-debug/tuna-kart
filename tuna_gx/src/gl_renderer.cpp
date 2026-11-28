@@ -1790,7 +1790,13 @@ void Renderer::Impl::doCopy(const Item& it, EfbTarget& src, Renderer& r, bool vr
     int w = (int)(wh & 0x3FF) + 1, h = (int)((wh >> 10) & 0x3FF) + 1;
     bool toXfb = (ctrl >> 14) & 1;
     bool clear = (ctrl >> 11) & 1;
-    float fx = (float)src.width / (float)nativeW, fy = (float)src.height / (float)nativeH;
+    // Tuna Kart: el destino es el EFB completo de la GPU de la Wii (640x528),
+    // no solo la parte que se ve: Mario Kart Wii dibuja y copia fuera de ella
+    // (los ojos de los personajes en la fila 456, los pasos del brillo de la
+    // carrera en la esquina 488,414). Ver kEfbW/kEfbH.
+    (void)nativeW;
+    (void)nativeH;
+    float fx = (float)src.width / (float)kEfbW, fy = (float)src.height / (float)kEfbH;
 
     // Source rectangle in target pixels (GL origin bottom-left).
     int sx0 = (int)lroundf(x * fx), sx1 = (int)lroundf((x + w) * fx);
@@ -2222,7 +2228,7 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
             continue;
         }
         EfbTarget& t = *cur;
-        float fx = (float)t.width / (float)nativeW, fy = (float)t.height / (float)nativeH;
+        float fx = (float)t.width / (float)kEfbW, fy = (float)t.height / (float)kEfbH;  // Tuna Kart: EFB completo
         if (it.useVr && vrEye) {
             setViewport(0, 0, t.width, t.height);
             setScissor(false, 0, 0, 0, 0);

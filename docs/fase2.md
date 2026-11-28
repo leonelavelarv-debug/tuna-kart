@@ -295,11 +295,32 @@ textura del ojo, no en la iluminación ni en el TEV.
 
 No hace falta volver a traducir.
 
+## 0.4.8: el EFB completo (640x528)
+
+Con la 0.4.7 los iconos de los vehículos ya salen. El log de F12 explicó el
+ojo y el fantasma de la carrera: Mario Kart Wii usa la parte del EFB que no
+se ve como zona de trabajo.
+
+- Su imagen visible es de 608x456, pero el EFB de la GPU de la Wii mide hasta
+  640x528. En la selección de personaje el juego dibuja **cada ojo** en un
+  cuadro de 32x32 en la fila 456 (`COPY src 0,456 32x32` y `32,456`) y lo
+  copia como la textura del ojo de la cara.
+- En la carrera, los pasos del brillo (copias `src 488,414 152x114`, `76x57`
+  y otras) se dibujan en la esquina 488..640 x 414..528.
+- Tuna medía su EFB por la copia al XFB (608x456) y lo estiraba a 640x456:
+  lo de abajo de la fila 456 quedaba fuera y la esquina caía dentro de la
+  imagen. De ahí el ojo que faltaba, el rectángulo oscuro y la imagen vieja de
+  la pista sobre el piso.
+
+Ahora el destino de render cubre el EFB entero, `kEfbW` x `kEfbH` = 640x528
+(por la escala), y los viewports, recortes y copias se escalan contra ese
+tamaño. La copia al XFB toma solo la parte visible (608x456), que el host
+estira a la pantalla 4:3 como antes.
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- Confirmar los iconos de los vehículos.
-- El ojo que falta: el log de F12 en la selección de personaje.
-- El fantasma en la carrera (una imagen vieja de la pista sobre el piso y un
-  rectángulo oscuro): el log de F12 en carrera dirá qué copias hace el juego.
+- Confirmar el ojo y la carrera sin fantasma.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).
