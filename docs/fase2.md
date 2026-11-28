@@ -431,8 +431,24 @@ y la prueba de alfa lo descarta (se ve la piel de la cabeza).
 
 No hace falta volver a traducir.
 
+## 0.4.14: ¿culling o geometría?
+
+La textura del ojo (textura 6, 32x128, espejo en S y T) está bien: media
+cara con un ojo, opaca. La vista 14 (fracción de la coordenada) muestra que
+la malla de esa zona solo se dibuja en la mitad izquierda: la coordenada va
+de 0 a 1 una vez y del otro lado aparece la cabeza. La mitad en espejo no se
+rasteriza (culling, si es una copia reflejada con la misma cara visible) o
+queda detrás de la cabeza.
+
+- `TUNA_NOCULL=1` dibuja todo sin culling (prueba).
+- F12, en los lotes iluminados, anota cada draw (primitiva, vértices,
+  matriz de posición y su determinante: negativo es un modelo en espejo) y
+  el culling y la prueba de profundidad del lote.
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- El ojo: vistas 14 a 17 y la textura 6.
+- El ojo: con `TUNA_NOCULL=1` y el log de F12.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).

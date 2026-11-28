@@ -222,6 +222,7 @@ struct Prepared {
     std::shared_ptr<const Frame> frame;
     u64 number = 0;
     bool mustRender = false;  // Tuna Kart: sus copias de EFB no se repiten después
+    std::vector<float> dbgDraws;  // Tuna Kart (F12): lote, primitiva, vértices, det. de la matriz, índice
     std::vector<Item> items;
     std::vector<ShaderUid> uids;
     std::vector<GLuint> cutProgs;  // cutaway variants of uids' programs, 0 until resolved
@@ -270,6 +271,7 @@ struct Builder {
     // display list) share all state: a draw after one of the same format
     // joins its batch without the state being worked out again.
     bool drawStateDirty = true;
+    std::vector<float> dbgDraws;  // Tuna Kart (F12)
     bool lastDrawReusable = false;  // not with a shader key per draw
     u32 lastDrawFlags = 0, lastDrawRec = 0;
     GLenum lastDrawPrim = 0;
@@ -284,6 +286,7 @@ struct Builder {
     u32 screenTexGens(const Frame& f, const Item& it, u32 first, const ShaderUid& uid);
     u32 uidFor(const ShaderUid& uid);
     u32 appendRows(const float* src, int n, int stride);
+    void noteDrawDbg(u32 kind, u32 count);
     u32 addState(const float* data, size_t vec4s);
     void invalidateXf(u32 a0, u32 a1);
     u32 drawRecord(bool useVr, bool sky, bool pointer, bool dualTex, u32 numTexGens);
@@ -949,6 +952,15 @@ void Builder::fillPix(PixelState& b) {
     b.efbSize[2] = b.efbSize[3] = 0.0f;
 }
 
+// Tuna Kart (F12): el draw recién agregado al último lote, con el
+// determinante de la matriz de posición actual (negativo: modelo en espejo).
+void Builder::noteDrawDbg(u32 kind, u32 count) {
+    const u32 p = xfRegs[0x18] & 63;
+    const float* m = xfMem + p * 4;
+    const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+    dbgDraws.insert(dbgDraws.end(), {(float)(items.size() - 1), (float)kind, (float)count, det, (float)p});
+}
+
 // Appends n rows (stride floats each, padded to vec4) to rows[]; returns the
 // index of the first.
 u32 Builder::appendRows(const float* src, int n, int stride) {
@@ -1208,6 +1220,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
     vtxRec.clear();
     indices.clear();
     stateIndex.clear();
+    dbgDraws.clear();
     memcpy(bp, f.startBp, sizeof(bp));
     memcpy(tevReg, f.startTevReg, sizeof(tevReg));
     memcpy(tevKonst, f.startTevKonst, sizeof(tevKonst));
@@ -1366,6 +1379,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
                 b->idxCount = (u32)indices.size() - b->idxOffset;
                 b->endWord = first + count * vtxWords(flags);
                 b->draws++;
+                if (gTunaCaptureFrames > 0) noteDrawDbg(kind, count);
                 break;
             }
             Item it{};
@@ -1482,6 +1496,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
             b->idxCount = (u32)indices.size() - b->idxOffset;
             b->endWord = first + count * vtxWords(flags);
             b->draws++;
+            if (gTunaCaptureFrames > 0) noteDrawDbg(kind, count);
             break;
         }
         default:
@@ -1513,6 +1528,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
     out.clearZ = clearZ;
     out.nativeW = nativeW;
     out.nativeH = nativeH;
+    out.dbgDraws = dbgDraws;
 
     // PETARI_GLITEMS=n: one line per batch / copy / marker, of every nth
     // frame (1: all).
@@ -1771,7 +1787,20 @@ void logItems(const Prepared& p, bool detail) {
     u32 nativeW = p.nativeW, nativeH = p.nativeH;
     port_log("items: frame %llu, %zu items, native %ux%u, %zu rows, %zu records, %zu state vec4s, %zu indices", (unsigned long long)preparedNumber,
              items.size(), nativeW, nativeH, rows.size() / 4, recs.size() / kRecWords, states.size() / 4, indices.size());
-    for (const Item& it : items) {
+    size_t dbgPos = 0;
+    for (size_t itemIdx = 0; itemIdx < items.size(); itemIdx++) {
+        const Item& it = items[itemIdx];
+        // Tuna Kart (F12): los draws de cada lote iluminado.
+        auto drawsOf = [&](bool show) {
+            while (dbgPos + 5 <= p.dbgDraws.size() && (size_t)p.dbgDraws[dbgPos] < itemIdx) dbgPos += 5;
+            while (dbgPos + 5 <= p.dbgDraws.size() && (size_t)p.dbgDraws[dbgPos] == itemIdx) {
+                if (show) {
+                    port_log("items:     draw prim %02x, %u vértices, matriz %u det %.4f", (unsigned)p.dbgDraws[dbgPos + 1],
+                             (unsigned)p.dbgDraws[dbgPos + 2], (unsigned)p.dbgDraws[dbgPos + 4], (double)p.dbgDraws[dbgPos + 3]);
+                }
+                dbgPos += 5;
+            }
+        };
         if (it.type == IT_MARKER) {
             port_log("items: marker %u", it.marker);
         } else if (it.type == IT_COPY) {
@@ -1802,8 +1831,11 @@ void logItems(const Prepared& p, bool detail) {
                              it.texMode0[0], it.texMode0[1], it.texMode0[2], it.texMode0[3], it.tex[4], it.tex[5], it.tex[6], it.tex[7],
                              (unsigned)u.dualTex, u.postMtxInfo[2], u.postMtxInfo[3], u.postMtxInfo[4], u.postMtxInfo[5], u.texMtxInfo[4],
                              u.texMtxInfo[5], u.texMtxInfo[6], u.texMtxInfo[7]);
+                    port_log("items:   cull %u cara %x zmode %u/%u/%x", it.cull, it.cullFace, it.depthTest, it.depthWrite, it.depthFunc);
                 }
             }
+            const ShaderUid& lu = p.uids[it.uid];
+            drawsOf(detail && lu.numChans > 0 && (lu.colorCtrl[0] & 2));
         }
     }
 }
@@ -2378,7 +2410,8 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
         // test a triangle or a row at a time and the layer below showed.
         // Without depth they keep their draw order, behind the scenery.
         setDepth(it.depthTest, it.depthFunc, it.depthTest && it.depthWrite && !(vrEye && it.sky));
-        setCull(it.cull, it.cullFace);
+        static const bool noCull = getenv("TUNA_NOCULL") && strcmp(getenv("TUNA_NOCULL"), "0") != 0;  // Tuna Kart: prueba
+        setCull(it.cull && !noCull, it.cullFace);
         if (tagPlayer) {
             setStencil(!toHudTarget && it.depthTest && it.depthWrite, it.player ? 1 : 0);
         }
