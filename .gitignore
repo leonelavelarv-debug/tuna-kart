@@ -1,0 +1,14 @@
+# nunca subir datos de Nintendo ni código traducido de tu disco
+*.iso
+*.rvz
+*.wbfs
+*.wia
+*.gcz
+*.ciso
+*.dol
+*.rel
+*.arc
+build*/
+generated/
+third_party/
+__pycache__/
