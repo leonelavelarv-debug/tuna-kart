@@ -393,7 +393,8 @@ struct Renderer::Impl {
     void requestLatest();
     void execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud, HudMode hudMode, Renderer& r);
     void doCopy(const Item& it, EfbTarget& src, Renderer& r, bool vr);
-    void dumpTarget(GLuint fbo, int w, int h, const char* name);
+    void dumpTarget(GLuint fbo, int w, int h, const char* name, bool flip = true);
+    std::unordered_set<GLuint> dumpedTextures;  // Tuna Kart: F12, una vez cada una
     CopyTex& copyTex(u64 key, int w, int h);
     void evictCopies();
     std::unordered_map<u64, CopyTex>::iterator findCopy(u32 addr, bool kept);
@@ -1812,13 +1813,13 @@ void logItems(const Prepared& p, bool detail) {
 // ---------------------------------------------------------------------------
 // Tuna Kart: un framebuffer como PNG (de arriba abajo), en color opaco y,
 // aparte, su alfa en gris.
-void Renderer::Impl::dumpTarget(GLuint fbo, int w, int h, const char* name) {
+void Renderer::Impl::dumpTarget(GLuint fbo, int w, int h, const char* name, bool flip) {
     std::vector<u8> px((size_t)w * h * 4), img((size_t)w * h * 4), alpha((size_t)w * h * 4);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     for (int y = 0; y < h; y++) {
-        const u8* srow = &px[(size_t)(h - 1 - y) * w * 4];
+        const u8* srow = &px[(size_t)(flip ? h - 1 - y : y) * w * 4];
         u8* crow = &img[(size_t)y * w * 4];
         u8* arow = &alpha[(size_t)y * w * 4];
         for (int x = 0; x < w; x++) {
@@ -2036,6 +2037,7 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
         copyDumpSeq = 0;
     }
     int dumpShots = 0, lastDumpKind = 0;
+    dumpedTextures.clear();
     if (cutActive) {
         const std::vector<ShaderUid>& frameUids = this->cur->uids;
         for (size_t i = 0; i < frameUids.size() && i < cutProgs.size(); i++) {
@@ -2302,6 +2304,25 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
                 dumpTarget(cur->fbo, cur->width, cur->height, name);
             }
             lastDumpKind = kind;
+            // Las texturas normales de los modelos iluminados (con su modo:
+            // repetición, espejo...), como se subieron (fila 0 arriba).
+            const ShaderUid& du = this->cur->uids[it.uid];
+            if (du.numChans > 0 && (du.colorCtrl[0] & 2)) {
+                for (int u = 0; u < 3; u++) {
+                    const u32 tr = it.tex[u];
+                    if (!(it.texMask & (1u << u)) || (tr & 0x80000000u) || tr >= textures.size()) continue;
+                    const TexImage& img = *textures[tr];
+                    if (!img.glTex || !dumpedTextures.insert(img.glTex).second || dumpedTextures.size() > 64) continue;
+                    GLuint fb = 0;
+                    glGenFramebuffers(1, &fb);
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, fb);
+                    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, img.glTex, 0);
+                    char name[128];
+                    snprintf(name, sizeof(name), "textura_%03u_%ux%u_modo%06x", tr, img.width, img.height, it.texMode0[u]);
+                    dumpTarget(fb, (int)img.width, (int)img.height, name, false);
+                    glDeleteFramebuffers(1, &fb);
+                }
+            }
         }
         EfbTarget& t = *cur;
         float fx = (float)t.width / (float)kEfbW, fy = (float)t.height / (float)kEfbH;  // Tuna Kart: EFB completo

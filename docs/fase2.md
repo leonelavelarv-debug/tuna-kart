@@ -415,8 +415,24 @@ la textura 0, también solo en esos modelos.
 
 No hace falta volver a traducir.
 
+## 0.4.13: más diagnóstico del ojo
+
+Con la 0.4.12 los iconos de todos los vehículos salen. Las vistas mostraron
+que la zona de los ojos es otro dibujo: lote de 7 draws sin matrices por
+vértice (`flags 0002a`), textura 6 en **espejo** en S y T (`mode0 19a`), con
+las dos copias del brillo de los ojos. Un ojo se dibuja y el otro debería
+salir de la misma imagen reflejada; de ese lado la textura sale transparente
+y la prueba de alfa lo descarta (se ve la piel de la cabeza).
+
+- Las vistas 14 a 17 ahora se aplican a los modelos iluminados (canal 0 con
+  luz), no solo a los de matrices por vértice: incluyen la zona de los ojos.
+- F12 guarda también las texturas normales de los modelos iluminados del
+  cuadro (`textura_NNN_WxH_modoXXXXXX`, con su modo de repetición/espejo).
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- El ojo: vistas 14, 15, 16 y 17 en la selección de personaje.
+- El ojo: vistas 14 a 17 y la textura 6.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).
