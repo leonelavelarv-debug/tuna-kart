@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -202,6 +203,7 @@ struct CopyTex {
     GLuint tex = 0, fbo = 0;
     int w = 0, h = 0;
     u64 frame = 0;  // frame whose replay last wrote it
+    u64 used = 0;   // Tuna Kart: último cuadro que la usó como textura
 };
 
 // EFB copies land in textures keyed like texture memory: by destination
@@ -219,6 +221,7 @@ const u64 kXfbCopyKey = ~0ull;
 struct Prepared {
     std::shared_ptr<const Frame> frame;
     u64 number = 0;
+    bool mustRender = false;  // Tuna Kart: sus copias de EFB no se repiten después
     std::vector<Item> items;
     std::vector<ShaderUid> uids;
     std::vector<GLuint> cutProgs;  // cutaway variants of uids' programs, 0 until resolved
@@ -356,6 +359,10 @@ struct Renderer::Impl {
     std::mutex workLock;
     std::condition_variable workCv;
     std::shared_ptr<const Frame> wanted;  // newest frame to build
+    bool wantedMust = false;              // Tuna Kart: FrameQueue::next
+    std::shared_ptr<const Frame> stash;   // Tuna Kart: el siguiente, si `wanted` no se podía reemplazar
+    bool stashMust = false;
+    std::condition_variable takenCv;      // Tuna Kart: el hilo principal tomó `built`
     std::unique_ptr<Prepared> built;      // finished, not yet uploaded
     std::unique_ptr<Prepared> spare;      // recycled storage
     u64 lastRequested = 0;
@@ -804,7 +811,8 @@ std::unordered_map<u64, CopyTex>::iterator Renderer::Impl::findCopy(u32 addr, bo
 void Renderer::Impl::evictCopies() {
     const u64 kKeepFrames = 120;
     for (auto it = copies.begin(); it != copies.end();) {
-        if (it->first != kXfbCopyKey && it->second.frame + kKeepFrames < cur->number &&
+        const u64 last = it->second.used > it->second.frame ? it->second.used : it->second.frame;
+        if (it->first != kXfbCopyKey && last + kKeepFrames < cur->number &&
             !isKeptEfbCopy((u32)it->first << 5)) {
             glDeleteTextures(1, &it->second.tex);
             glDeleteFramebuffers(1, &it->second.fbo);
@@ -1673,11 +1681,14 @@ void Renderer::Impl::workerMain() {
     for (;;) {
         std::shared_ptr<const Frame> frame;
         std::unique_ptr<Prepared> out;
+        bool mustBuilt = false;
         {
             std::unique_lock<std::mutex> lock(workLock);
             workCv.wait(lock, [&] { return wanted != nullptr; });
             frame = std::move(wanted);
             wanted.reset();
+            mustBuilt = wantedMust;
+            wantedMust = false;
             out = spare ? std::move(spare) : std::unique_ptr<Prepared>(new Prepared());
         }
         if (out->fence) {  // de un cuadro listo que nadie tomó
@@ -1685,6 +1696,7 @@ void Renderer::Impl::workerMain() {
             out->fence = nullptr;
         }
         out->fbIndex = -1;
+        out->mustRender = mustBuilt;
         int64_t t0 = port_host_time_ns();
         workerBuilder.build(std::move(frame), *out);
         if (uploadOnWorker) {
@@ -1706,7 +1718,13 @@ void Renderer::Impl::workerMain() {
             port_log("perf: prepared frame %llu: %zu batches, %zu EFB copies, %zu shader keys, %zu indices", (unsigned long long)out->number, batches,
                      copies, out->uids.size(), out->indices.size());
         }
-        std::lock_guard<std::mutex> lock(workLock);
+        std::unique_lock<std::mutex> lock(workLock);
+        // Tuna Kart: un cuadro con copias que no se repiten no se descarta;
+        // se espera (como mucho 250 ms) a que el hilo principal lo tome.
+        if (built && (built->mustRender || (built->frame && out->frame && FrameQueue::losesCopies(*built->frame, *out->frame)))) {
+            const Prepared* waiting = built.get();
+            takenCv.wait_for(lock, std::chrono::milliseconds(250), [&] { return built.get() != waiting; });
+        }
         if (built) {
             spare = std::move(built);  // superseded before the render thread took it
         }
@@ -2273,6 +2291,7 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
             }
             if (tr & 0x80000000u) {
                 auto cit = findCopy((tr & 0x00FFFFFF) << 5, (tr & 0x40000000u) != 0);
+                if (cit != copies.end()) cit->second.used = this->cur->number;
                 bindTexture(u, cit != copies.end() ? cit->second.tex : 0, sampler(it.texMode0[u], it.texMode1[u], 1));
             } else if (tr < textures.size()) {
                 bindTexture(u, textures[tr]->glTex, sampler(it.texMode0[u], it.texMode1[u], textures[tr]->levels));
@@ -2411,12 +2430,33 @@ void Renderer::setFrame(std::shared_ptr<const Frame> frame) {
 // Hands the newest recorded frame to the worker if it has not had it yet.
 void Renderer::Impl::requestLatest() {
     std::lock_guard<std::mutex> lock(workLock);
-    auto latest = frameQueue().latest();
-    if (latest && latest->number != lastRequested) {
-        lastRequested = latest->number;
-        wanted = std::move(latest);
-        workCv.notify_one();
+    // Tuna Kart: un cuadro obligatorio pendiente no se reemplaza.
+    if (wanted && wantedMust) {
+        return;
     }
+    bool must = false;
+    std::shared_ptr<const Frame> next;
+    if (stash) {
+        next = std::move(stash);
+        must = stashMust;
+    } else {
+        next = frameQueue().next(lastRequested, &must);
+        if (!next) {
+            return;
+        }
+        lastRequested = next->number;
+    }
+    if (wanted && FrameQueue::losesCopies(*wanted, *next)) {
+        // El que espera tiene copias que el nuevo no repite: se prepara
+        // primero; el nuevo espera su turno.
+        wantedMust = true;
+        stash = std::move(next);
+        stashMust = must;
+        return;
+    }
+    wanted = std::move(next);
+    wantedMust = must;
+    workCv.notify_one();
 }
 
 // Game thread, as each frame is presented: preparation starts right away,
@@ -2503,8 +2543,17 @@ bool Renderer::update() {
         std::lock_guard<std::mutex> lock(im.workLock);
         done = std::move(im.built);
     }
+    im.takenCv.notify_all();
     if (!done) {
         return false;
+    }
+    if (done->mustRender) {
+        static int logged;
+        if (logged < 10) {
+            logged++;
+            port_log("gl: cuadro %llu dibujado aunque llegó tarde: sus copias de EFB a textura no se repiten",
+                     (unsigned long long)done->number);
+        }
     }
     if (done->fence) {
         glWaitSync(done->fence, 0, GL_TIMEOUT_IGNORED);  // la GPU espera la subida; la CPU sigue

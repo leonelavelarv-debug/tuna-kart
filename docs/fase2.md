@@ -238,8 +238,46 @@ suma al puerto 1 (el puerto 1 cuenta como conectado aunque no haya mando):
 `TUNA_KEYBOARD=0` lo apaga. Un mando conectado sigue funcionando a la vez.
 No hace falta volver a traducir (las sobrescrituras no cambian).
 
+## 0.4.6: copias de EFB a textura que duran
+
+Con el teclado se llegó a una carrera (Mario Circuit) y aparecieron defectos:
+los botones de vehículos vacíos y sin el modelo en la selección, ruido en el
+piso durante la carrera y los personajes con un solo ojo.
+
+Mario Kart Wii dibuja algunas texturas en el EFB y las copia a la memoria
+(`GXCopyTex`) una sola vez, al cargar una pantalla, y las usa mientras dura.
+Tuna no escribe esas copias en la memoria del juego (quedan en la GPU), y
+tenía dos supuestos de Super Mario Galaxy, que repite sus copias cada cuadro:
+
+- **El grabador olvidaba una copia a los 8 cuadros** y desde ahí decodificaba
+  la memoria del juego, que nunca recibió la copia: textura vacía o basura.
+  Ahora dura mientras se siga usando (y la memoria de su destino no cambie);
+  se olvida a los 10 s sin uso. La comparación de la memoria toma tres
+  muestras (principio, mitad, final), no solo el primer bloque.
+- **El renderer salta cuadros** cuando va atrasado (en la PC con llvmpipe
+  dibuja ~30 de 60). Si el cuadro saltado era el que hacía la copia, esa
+  textura no existía nunca. Ahora un cuadro con copias a textura que el
+  siguiente no repite no se salta (`FrameQueue::next`, `losesCopies`): la
+  cola los guarda (hasta 4), la preparación no los reemplaza y el hilo de
+  preparación espera (hasta 250 ms) a que el principal lo tome. El log lo
+  dice: `cuadro N dibujado aunque llegó tarde`.
+- Las texturas de copia en la GPU se borraban a los 120 cuadros sin
+  **escribirse**; ahora a los 120 sin escribirse **ni usarse**.
+
+Las copias que se repiten cada cuadro (efectos de pantalla) no cambian: se
+pueden seguir saltando cuadros.
+
+**F12 (captura).** Guarda la pantalla en `Capturas/` (junto a `Cache`) y
+escribe en el log lo que dibujan los 2 cuadros siguientes. Con
+`TUNA_DEBUG=1`, F11 cambia la vista de depuración (como L3 en el mando).
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- Probar menús y carreras en la PC con el teclado.
+- Confirmar en la PC que los iconos y el modelo de los vehículos aparecen y
+  que el ruido de la carrera se fue.
+- El ojo que falta en los personajes: diagnosticarlo con F12 y las vistas de
+  depuración.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).

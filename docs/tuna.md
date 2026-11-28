@@ -39,7 +39,7 @@ la memoria big-endian de WiiCompiled (`gArraysBigEndian`). Ya trae:
 | Freno: `TUNA_SYNC_LAG` cuadros de atraso → hasta 3 retraces | igual, en `VIWaitForRetrace` |
 | Log cada 10 s: fps, renderizados, esperas; update/render/presentar/swap | igual, más GX por cuadro y preparación |
 | Perfilador por muestreo `TUNA_PROFILE` (SIGPROF, símbolos, dladdr) | igual (`tuna_gx/src/tuna_stats.cpp`), hilos principal, juego y preparación |
-| L3 / R3 de depuración | igual (puerto 1) |
+| L3 / R3 de depuración | igual (puerto 1); en la PC también F11 / F12, y F12 guarda una captura PNG |
 | Salir con SIGTERM de PortMaster | igual |
 | Lanzador PortMaster con `env.txt`, gobernador performance, gptk | igual (`packaging/portmaster`) |
 | `deploy_knulli.ps1`, build Docker ARM64 | igual (`scripts/`) |

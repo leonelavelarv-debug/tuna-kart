@@ -31,10 +31,25 @@ std::unique_ptr<Frame> FrameQueue::publish(std::unique_ptr<Frame> f) {
         mFree.emplace_back(const_cast< Frame* >(p));
     });
     std::unique_ptr<Frame> next;
+    // Lo que sale de la cola se suelta fuera del candado: el último dueño de
+    // un cuadro lo devuelve a mFree, que también toma mLock.
+    std::shared_ptr<const Frame> dropped;
     {
         std::lock_guard<std::mutex> lock(mLock);
         mLatestNumber.store(raw->number);
         mLatest.swap(shared);
+        // Tuna Kart: el cuadro reemplazado sin que el renderer lo tomara se
+        // guarda si tiene copias a textura que el nuevo no vuelve a hacer.
+        if (shared && shared->number > mRequested) {
+            const bool keep = losesCopies(*shared, *raw);
+            if (keep) {
+                if (mMust.size() >= 4) {
+                    dropped = std::move(mMust.front());
+                    mMust.pop_front();
+                }
+                mMust.push_back(std::move(shared));
+            }
+        }
         if (!mFree.empty()) {
             next = std::move(mFree.back());
             mFree.pop_back();
@@ -55,6 +70,42 @@ std::unique_ptr<Frame> FrameQueue::publish(std::unique_ptr<Frame> f) {
 std::shared_ptr<const Frame> FrameQueue::latest() {
     std::lock_guard<std::mutex> lock(mLock);
     return mLatest;
+}
+
+bool FrameQueue::losesCopies(const Frame& older, const Frame& newer) {
+    for (uint32_t a : older.copyAddrs) {
+        bool again = false;
+        for (uint32_t b : newer.copyAddrs) {
+            if (a == b) {
+                again = true;
+                break;
+            }
+        }
+        if (!again) return true;
+    }
+    return false;
+}
+
+std::shared_ptr<const Frame> FrameQueue::next(uint64_t after, bool* must) {
+    std::shared_ptr<const Frame> f;
+    std::vector<std::shared_ptr<const Frame>> dropped;  // se sueltan fuera del candado
+    {
+        std::lock_guard<std::mutex> lock(mLock);
+        while (!mMust.empty() && mMust.front()->number <= after) {
+            dropped.push_back(std::move(mMust.front()));
+            mMust.pop_front();
+        }
+        if (!mMust.empty()) {
+            f = std::move(mMust.front());
+            mMust.pop_front();
+            *must = true;
+        } else if (mLatest && mLatest->number > after) {
+            f = mLatest;
+            *must = false;
+        }
+        if (f && f->number > mRequested) mRequested = f->number;
+    }
+    return f;
 }
 
 FrameQueue& frameQueue() {
@@ -525,7 +576,22 @@ struct EfbCopyInfo {
     u32 width, height, format;
     u64 frame;
     u64 memHash;
+    u64 lastUsed = 0;  // Tuna Kart: último cuadro que la usó como textura
 };
+
+// Tuna Kart: la copia de EFB no se escribe en la memoria del juego; mientras
+// la memoria del destino no cambie, la textura de esa dirección es la copia.
+// Muestras al principio, a la mitad y al final (el primer bloque solo podía
+// coincidir con el de otra textura, por ejemplo uno transparente).
+u64 copyMemHash(u32 addr, u32 w, u32 h) {
+    const size_t size = (size_t)w * h / 2;  // la copia más chica: 4 bits por texel
+    u64 hsh = hashBytes(memPtr(addr), 64);
+    if (size >= 256) {
+        hsh = hsh * 1099511628211ull + hashBytes(memPtr(addr + (u32)((size / 2) & ~(size_t)31)), 64);
+        hsh = hsh * 1099511628211ull + hashBytes(memPtr(addr + (u32)((size - 64) & ~(size_t)31)), 64);
+    }
+    return hsh;
+}
 
 // ---------------------------------------------------------------------------
 // Recorder backend
@@ -925,8 +991,12 @@ struct Recorder final : Backend {
         }
         u32 fmt = ((ctrl >> 4) & 7) | (((ctrl >> 3) & 1) << 3);
         EfbCopyInfo info{id, w, h, fmt, frameNumber, 0};
-        info.memHash = hashBytes(memPtr(addr), 64);
+        info.memHash = copyMemHash(addr, w, h);
+        info.lastUsed = frameNumber;
         efbCopies[addr] = info;
+        bool listed = false;
+        for (u32 a : frame->copyAddrs) listed |= a == addr;
+        if (!listed) frame->copyAddrs.push_back(addr);
         texDirty = true;
         bindEpoch++;
     }
@@ -1028,7 +1098,8 @@ struct Recorder final : Backend {
         auto copy = efbCopies.find(addr);
         if (copy != efbCopies.end()) {
             // Still the copy unless the CPU has since written new data there.
-            if (hashBytes(memPtr(addr), 64) == copy->second.memHash) {
+            if (copyMemHash(addr, copy->second.width, copy->second.height) == copy->second.memHash) {
+                copy->second.lastUsed = frameNumber;
                 return 0x80000000u | copy->second.id;
             }
             efbCopies.erase(copy);
@@ -1158,9 +1229,13 @@ struct Recorder final : Backend {
         resetBindings();
         snapshot();
         // Drop EFB copy associations that were not refreshed recently, but
-        // those the game asked to keep (port_gx_keep_efb_copy).
+        // those the game asked to keep (port_gx_keep_efb_copy).  Tuna Kart:
+        // también las que se siguen usando como textura (Mario Kart Wii
+        // dibuja una vez, al cargar la pantalla, los iconos de los vehículos
+        // y los usa mientras la pantalla siga). Se olvidan a los 10 s sin uso.
         for (auto it = efbCopies.begin(); it != efbCopies.end();) {
-            if (frameNumber - it->second.frame > 8 && !isKeptCopy(it->first)) {
+            const u64 last = it->second.lastUsed > it->second.frame ? it->second.lastUsed : it->second.frame;
+            if (frameNumber - last > 600 && !isKeptCopy(it->first)) {
                 it = efbCopies.erase(it);
             } else {
                 ++it;

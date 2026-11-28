@@ -121,6 +121,40 @@ int main() {
         CHECK(ok, "las posiciones indexadas no salen del arreglo big-endian");
     }
     CHECK(sIrqs[TUNA_GX_IRQ_PE_FINISH] == 1, "draw done llegó %d veces", sIrqs[TUNA_GX_IRQ_PE_FINISH]);
+
+    // Tuna Kart: un cuadro con una copia de EFB a textura que los siguientes
+    // no repiten (los iconos de los vehículos) no se puede saltar.
+    auto xfbCopy = [] {
+        bp(0x49, 0);
+        bp(0x4A, (639u) | (455u << 10));
+        bp(0x4B, 0x00200000u >> 5);
+        bp(0x4D, 640 * 2 / 32);
+        bp(0x52, 1u << 14);
+        tuna_gx_end_frame();
+    };
+    bp(0x49, 0);
+    bp(0x4A, (63u) | (63u << 10));
+    bp(0x4B, 0x00300000u >> 5);
+    bp(0x4D, 64 * 4 / 32);
+    bp(0x52, 6u << 4);  // RGBA8 a textura
+    xfbCopy();
+    const uint64_t withCopy = gpu::frameQueue().latestNumber();
+    xfbCopy();
+    xfbCopy();
+    const uint64_t newest = gpu::frameQueue().latestNumber();
+    {
+        auto f = gpu::frameQueue().latest();
+        CHECK(f && f->copyAddrs.empty(), "el último cuadro no debería tener copias a textura");
+    }
+    bool must = false;
+    auto first = gpu::frameQueue().next(withCopy - 1, &must);
+    CHECK(first && first->number == withCopy && must, "el cuadro con la copia a textura se perdió (llegó %llu, obligatorio %d)",
+          first ? (unsigned long long)first->number : 0ull, (int)must);
+    if (first) {
+        CHECK(first->copyAddrs.size() == 1 && first->copyAddrs[0] == 0x00300000u, "destino de la copia mal grabado");
+        auto second = gpu::frameQueue().next(first->number, &must);
+        CHECK(second && second->number == newest && !must, "después del obligatorio tenía que seguir el más nuevo");
+    }
     printf(sFails ? "tuna_gx_selftest: %d fallas\n" : "tuna_gx_selftest: todo bien\n", sFails);
     return sFails ? 1 : 0;
 }

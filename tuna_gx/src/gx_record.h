@@ -10,6 +10,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <deque>
 #include <vector>
 
 namespace gpu {
@@ -118,11 +119,14 @@ struct Frame {
     uint64_t number = 0;
     uint32_t xfbCopies = 0;  // EFB->XFB copies in this frame
     uint32_t draws = 0;
+    // Tuna Kart: destinos de las copias de EFB a textura de este cuadro.
+    std::vector<uint32_t> copyAddrs;
 
     void clear() {
         cmds.clear();
         verts.clear();
         textures.clear();
+        copyAddrs.clear();
         xfbCopies = 0;
         draws = 0;
     }
@@ -137,6 +141,15 @@ public:
     // Render thread: the most recent complete frame (shared so it can be
     // replayed while the game records the next ones).
     std::shared_ptr<const Frame> latest();
+    // Tuna Kart: el siguiente cuadro que el renderer debe preparar después
+    // del número `after`. Primero los cuadros saltados cuyas copias de EFB a
+    // textura no repite el cuadro que los reemplazó (`*must` = true): si se
+    // saltaran, esas texturas no existirían nunca (los iconos que el juego
+    // dibuja una vez al cargar una pantalla). Si no, el más reciente.
+    std::shared_ptr<const Frame> next(uint64_t after, bool* must);
+    // Tuna Kart: si saltarse `older` (y dibujar `newer`) perdería copias de
+    // EFB a textura: alguna de `older` que `newer` no vuelve a hacer.
+    static bool losesCopies(const Frame& older, const Frame& newer);
     uint64_t latestNumber() const { return mLatestNumber.load(); }
     // Called on the game thread after each publish (the renderer starts
     // preparing the frame at once instead of at its next refresh).
@@ -145,6 +158,8 @@ public:
 private:
     std::mutex mLock;
     std::shared_ptr<const Frame> mLatest;
+    std::deque<std::shared_ptr<const Frame>> mMust;
+    uint64_t mRequested = 0;
     std::vector<std::unique_ptr<Frame>> mFree;
     std::atomic<uint64_t> mLatestNumber{0};
     std::atomic<void (*)()> mListener{nullptr};

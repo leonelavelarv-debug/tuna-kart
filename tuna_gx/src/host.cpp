@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <string>
+#include <vector>
 
 #include "gl_renderer.h"
 #include "gl_shadergen.h"
@@ -44,6 +45,13 @@ std::atomic<uint64_t> sPresented{0};
 std::atomic<int> sBlack{0};
 std::atomic<int> sQuit{0};
 bool sInitialized;
+
+// Tuna Kart: F12 guarda la pantalla en PNG (en Capturas, junto a Cache) y
+// escribe en el log lo que dibujan los 2 cuadros siguientes. Con
+// TUNA_DEBUG=1, F11 cambia la vista de depuración (como L3).
+std::string sShotDir = "Capturas";
+bool sShotPending = false;
+int sShotCount = 0;
 
 GLuint sBlitProg, sBlitVao;
 GLint sBlitFlip;
@@ -166,6 +174,45 @@ void present(GLuint tex) {
 
 void onSignal(int) { sQuit.store(1); }
 
+extern "C" void port_headless_write_png(const char* path, const unsigned char* rgba, int w, int h);
+
+void saveScreenshot() {
+    const int w = sScreenW, h = sScreenH;
+    if (w <= 0 || h <= 0) return;
+    std::vector<unsigned char> px((size_t)w * h * 4), flipped((size_t)w * h * 4);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    for (int y = 0; y < h; y++) {
+        memcpy(&flipped[(size_t)y * w * 4], &px[(size_t)(h - 1 - y) * w * 4], (size_t)w * 4);
+    }
+    for (size_t i = 3; i < flipped.size(); i += 4) flipped[i] = 255;
+    mkdirs(sShotDir);
+    char path[1024];
+    time_t t = time(nullptr);
+    struct tm tmv;
+    localtime_r(&t, &tmv);
+    snprintf(path, sizeof(path), "%s/captura_%04d%02d%02d_%02d%02d%02d_%d.png", sShotDir.c_str(), tmv.tm_year + 1900, tmv.tm_mon + 1,
+             tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, ++sShotCount);
+    port_headless_write_png(path, flipped.data(), w, h);
+    port_log("captura guardada: %s (cuadro %llu)", path, (unsigned long long)gpu::renderer().frameNumber());
+}
+
+void handleHostKey(const SDL_Event& ev) {
+    if (ev.type != SDL_KEYDOWN || ev.key.repeat) return;
+    if (ev.key.keysym.sym == SDLK_F12) {
+        sShotPending = true;
+        port_log("== captura pedida con F12 ==");
+        gpu::gTunaCaptureFrames = 2;
+    } else if (ev.key.keysym.sym == SDLK_F11 && gpu::tunaDebugViews()) {
+        static const char* kViews[] = {"normal", "rojo=con textura / verde=sin textura", "registro c0", "registro c1",
+                                       "registro c2", "registro prev", "konst 0", "konst 1", "konst 2", "konst 3",
+                                       "luz canal 0", "luz canal 0 alfa", "textura 0", "etapas TEV (gris)"};
+        gpu::gTunaDebugView = (gpu::gTunaDebugView + 1) % 14;
+        port_log("vista de depuración %d: %s", gpu::gTunaDebugView, kViews[gpu::gTunaDebugView]);
+    }
+}
+
 }  // namespace
 
 extern "C" int tuna_host_init(const TunaHostConfig* config) {
@@ -245,6 +292,12 @@ extern "C" int tuna_host_init(const TunaHostConfig* config) {
     // Caché de programas enlazados, una por modo del vertex shader. Las
     // vistas de depuración generan otros shaders: van a /tmp.
     std::string cache = cfg.cacheDir && *cfg.cacheDir ? cfg.cacheDir : "cache";
+    {
+        std::string base = cache;
+        while (base.size() > 1 && base.back() == '/') base.pop_back();
+        size_t slash = base.rfind('/');
+        sShotDir = (slash == std::string::npos ? std::string(".") : base.substr(0, slash)) + "/Capturas";
+    }
     if (getenv("PETARI_GLVIS") || gpu::tunaDebugViews()) cache = "/tmp/tuna_cache_vis";
     mkdirs(cache);
     sShaderCache = cache + (gpu::gVsDataTextures ? "/shaders-vstex.bin" : "/shaders.bin");
@@ -336,6 +389,7 @@ extern "C" int tuna_host_run(volatile int* done) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) sQuit.store(1);
+            handleHostKey(ev);
             if (sEventCallback) sEventCallback(&ev, sEventUser);
         }
         if (sInputCallback) sInputCallback(sInputUser);
@@ -359,6 +413,10 @@ extern "C" int tuna_host_run(volatile int* done) {
         }
         GLuint tex = r.xfbTexture() ? r.xfbTexture() : sEfb.color;
         present(!black && r.hasFrame() ? tex : 0);
+        if (sShotPending && r.hasFrame()) {
+            sShotPending = false;
+            saveScreenshot();
+        }
         double a3 = nowS();
         SDL_GL_SwapWindow(sWindow);
         double a4 = nowS();
