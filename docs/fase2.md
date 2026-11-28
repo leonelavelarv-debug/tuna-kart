@@ -501,8 +501,29 @@ del generador 0 y el tamaño de la textura del mapa 0.
 
 No hace falta volver a traducir.
 
+## 0.5.0: compilar para la consola
+
+Se pasa a la RG35XX H; lo que queda del render (el ojo) se sigue allá.
+
+`scripts/build_aarch64.sh` (Docker ARM64, como Tuna Galaxy):
+
+- la compilación vive en el volumen de Docker `tuna-kart-aarch64` (emulando
+  ARM, miles de objetos en C: a través de WSL eran muchísimo más lentos); al
+  final se copian a `build-aarch64/` el ejecutable `tunakart` (con símbolos),
+  `dsp_coef.bin`, `cacert.pem` y `wii_bootstrap/`;
+- los shards del juego traducido (las compilaciones que comen memoria) van en
+  su propio grupo de Ninja: 1 por cada 3 GB que tenga Docker
+  (`SHARD_JOBS=n` para cambiarlo, `JOBS=n` para el total);
+- `TUNA_LIMPIAR=1` borra el volumen y empieza de cero.
+
+`scripts/deploy_knulli.ps1` copia por Samba a `\\KNULLI\share\roms\ports`
+por omisión (`-Ports` para otra ruta, `-Datos C:\MKWii\DATA` para el disco).
+
+`.gitattributes`: los `.sh` siempre con LF (el lanzador corre en la consola).
+
 ## Lo que falta
 
-- El ojo: con el log de formatos.
-- aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
-- Medir el rendimiento en la RG35XX H (Mali-G31).
+- Primera prueba en la consola: que arranque, el log del lanzador
+  (`tunakart/launcher.log`) y los fps.
+- El ojo de los personajes (en la consola, con F12 no: con R3 y `TUNA_DEBUG`).
+- Rendimiento en la Mali-G31.

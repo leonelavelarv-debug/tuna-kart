@@ -1,8 +1,9 @@
 # Copia Tuna Kart a la consola (microSD o Samba) desde Windows.
-#   powershell -ExecutionPolicy Bypass -File scripts\deploy_knulli.ps1 -Ports K:\roms\ports
-#   ... -Datos D:\MKWii\DATA   copia también TU disco extraído (sys\ y files\, ~4 GB)
+#   powershell -ExecutionPolicy Bypass -File scripts\deploy_knulli.ps1
+#   ... -Datos C:\MKWii\DATA   copia también TU disco extraído (sys\ y files\, ~4 GB)
+#   ... -Ports K:\roms\ports   otra ruta (microSD en un lector); por omisión, Samba
 param(
-  [string]$Ports = "K:\roms\ports",
+  [string]$Ports = "\\KNULLI\share\roms\ports",
   [string]$Datos = ""
 )
 $ErrorActionPreference = "Stop"
@@ -20,9 +21,10 @@ $bin = "$build\tunakart"
 if (Test-Path $bin) {
   Write-Host "Juego: tunakart ($([math]::Round((Get-Item $bin).Length/1MB,1)) MB)"
   Copy-Item $bin "$dst\tunakart" -Force
-  $exeDir = Split-Path -Parent (Get-ChildItem $build -Recurse -Filter dsp_coef.bin | Select-Object -First 1).FullName
-  foreach ($f in "dsp_coef.bin", "cacert.pem") { Copy-Item "$exeDir\$f" $dst -Force }
-  Copy-Item -Recurse -Force "$exeDir\wii_bootstrap" $dst
+  foreach ($f in "dsp_coef.bin", "cacert.pem") {
+    if (Test-Path "$build\$f") { Copy-Item "$build\$f" $dst -Force } else { Write-Host "AVISO: falta $build\$f" }
+  }
+  if (Test-Path "$build\wii_bootstrap") { Copy-Item -Recurse -Force "$build\wii_bootstrap" $dst }
 } else { Write-Host "AVISO: no hay $bin (compila con scripts/build_aarch64.sh)" }
 
 if ($Datos) {
