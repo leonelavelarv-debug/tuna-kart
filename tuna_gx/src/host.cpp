@@ -400,7 +400,10 @@ extern "C" int tuna_host_run(volatile int* done) {
         double a0 = nowS();
         const bool fresh = r.update();
         double a1 = nowS();
-        const bool draw = !black && (fresh || (!rendered && r.hasFrame()));
+        // Tuna Kart: con la pantalla en negro (el juego carga una pantalla)
+        // los cuadros que hacen copias a textura se dibujan igual, sin
+        // mostrarse: ahí se hacen los iconos de los vehículos.
+        const bool draw = (!black && (fresh || (!rendered && r.hasFrame()))) || (black && fresh && r.frameMakesTexCopies());
         if (draw) {
             r.render(sEfb, nullptr, nullptr);
             rendered++;

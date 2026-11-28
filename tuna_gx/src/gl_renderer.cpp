@@ -238,7 +238,7 @@ struct Prepared {
     GLsync fence = nullptr;  // Tuna: subida hecha en el hilo de preparación
 };
 
-void logItems(const Prepared& p);
+void logItems(const Prepared& p, bool detail = false);
 
 // Replays a recording's register writes to build a Prepared.
 struct Builder {
@@ -1517,7 +1517,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
         if (out.number % (u64)n == 0) logItems(out);
     } else if (gTunaCaptureFrames > 0) {
         gTunaCaptureFrames = gTunaCaptureFrames - 1;
-        logItems(out);
+        logItems(out, true);
     }
 }
 
@@ -1703,7 +1703,7 @@ void Renderer::Impl::workerMain() {
             // Tuna: la subida a la GPU también aquí, en el contexto
             // compartido de este hilo; el hilo principal solo espera la
             // valla (en la GPU) y dibuja.
-            upload(*out, false, pickFrameBuf());
+            upload(*out, out->frame && out->frame->freshCopies, pickFrameBuf());
             out->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             glFlush();
         }
@@ -1732,7 +1732,7 @@ void Renderer::Impl::workerMain() {
     }
 }
 
-void logItems(const Prepared& p) {
+void logItems(const Prepared& p, bool detail) {
     const std::vector<Item>& items = p.items;
     const std::vector<float>& rows = p.rows;
     const std::vector<u32>& recs = p.recs;
@@ -1757,7 +1757,7 @@ void logItems(const Prepared& p) {
                      it.draws, it.program, it.prim, it.flags, it.idxCount, it.useVr, it.hud, it.player, it.blend, it.srcRGB, it.dstRGB, it.eq, it.colorMask,
                      it.depthTest, it.depthWrite, it.depthFunc, it.cull, it.vp[0], it.vp[1], it.vp[2], it.vp[3], it.tex[0], it.tex[1],
                      p.uids[it.uid].screenTexGens);
-            if (it.player) {
+            if (it.player || detail) {
                 // The player's shading (lighting channels, texgens, TEV).
                 const ShaderUid& u = p.uids[it.uid];
                 port_log("items:   player: chans %u cc %06x %06x ac %06x %06x; texgens %u: %05x %05x %05x %05x post %03x %03x; tev %u ind %u; "
@@ -1768,6 +1768,12 @@ void logItems(const Prepared& p) {
                 port_log("items:   player tev: order %06x %06x; color %06x %06x %06x %06x; alpha %06x %06x %06x %06x; ksel %06x %06x %06x %06x",
                          u.tevOrder[0], u.tevOrder[1], u.tevColor[0], u.tevColor[1], u.tevColor[2], u.tevColor[3], u.tevAlpha[0], u.tevAlpha[1],
                          u.tevAlpha[2], u.tevAlpha[3], u.ksel[0], u.ksel[1], u.ksel[2], u.ksel[3]);
+                if (detail) {
+                    port_log("items:   tex: mode0 %06x %06x %06x %06x; tex %08x %08x %08x %08x; dual %u post %03x %03x %03x %03x; texgens 4-7 %05x %05x %05x %05x",
+                             it.texMode0[0], it.texMode0[1], it.texMode0[2], it.texMode0[3], it.tex[4], it.tex[5], it.tex[6], it.tex[7],
+                             (unsigned)u.dualTex, u.postMtxInfo[2], u.postMtxInfo[3], u.postMtxInfo[4], u.postMtxInfo[5], u.texMtxInfo[4],
+                             u.texMtxInfo[5], u.texMtxInfo[6], u.texMtxInfo[7]);
+                }
             }
         }
     }
@@ -2562,7 +2568,7 @@ bool Renderer::update() {
     } else if (done->fbIndex < 0) {
         int fbi = im.frameBufNext;
         im.frameBufNext = (fbi + 1) % Impl::kFrameBufs;
-        im.upload(*done, false, fbi);
+        im.upload(*done, done->frame && done->frame->freshCopies, fbi);
     }
     im.bindFrame(*done);
     // Tuna: cuadros con programas aún en compilación (para el log).
@@ -2599,6 +2605,10 @@ bool Renderer::update() {
 }
 
 bool Renderer::hasFrame() const { return sImpl && sImpl->cur; }
+
+bool Renderer::frameMakesTexCopies() const {
+    return sImpl && sImpl->cur && sImpl->cur->frame && !sImpl->cur->frame->copyAddrs.empty();
+}
 
 uint64_t Renderer::frameNumber() const { return hasFrame() ? sImpl->cur->number : 0; }
 

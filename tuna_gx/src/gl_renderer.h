@@ -102,6 +102,9 @@ public:
     bool update();
     bool hasFrame() const;
     uint64_t frameNumber() const;
+    // Tuna Kart: si el cuadro actual hace copias de EFB a textura (se dibuja
+    // aunque la pantalla esté en negro, para que esas texturas existan).
+    bool frameMakesTexCopies() const;
 
     // Replays the current frame into `efb`.  With `eye`, the perspective 3D
     // draws after the frame's camera use the VR camera (or, with

@@ -152,6 +152,7 @@ int main() {
           first ? (unsigned long long)first->number : 0ull, (int)must);
     if (first) {
         CHECK(first->copyAddrs.size() == 1 && first->copyAddrs[0] == 0x00300000u, "destino de la copia mal grabado");
+        CHECK(first->freshCopies, "la primera copia a un destino tenía que marcarse como nueva");
         auto second = gpu::frameQueue().next(first->number, &must);
         CHECK(second && second->number == newest && !must, "después del obligatorio tenía que seguir el más nuevo");
     }

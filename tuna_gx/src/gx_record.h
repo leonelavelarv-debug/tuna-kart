@@ -121,12 +121,17 @@ struct Frame {
     uint32_t draws = 0;
     // Tuna Kart: destinos de las copias de EFB a textura de este cuadro.
     std::vector<uint32_t> copyAddrs;
+    // Tuna Kart: alguna copia a un destino que el cuadro anterior no copió
+    // (una textura nueva, quizá de una sola vez: sus shaders se compilan sin
+    // esperar a segundo plano, o la copia saldría sin lo que se dibuja).
+    bool freshCopies = false;
 
     void clear() {
         cmds.clear();
         verts.clear();
         textures.clear();
         copyAddrs.clear();
+        freshCopies = false;
         xfbCopies = 0;
         draws = 0;
     }

@@ -603,6 +603,7 @@ struct Recorder final : Backend {
     std::unordered_map<TexKey, TexEntry, TexKeyHash> texCache;
     std::unordered_map<const TexImage*, u32> frameTexIndex;
     std::unordered_map<u32, EfbCopyInfo> efbCopies;  // by destination address
+    std::vector<u32> prevCopyAddrs;  // Tuna Kart: destinos copiados en el cuadro anterior
     u32 nextCopyId = 1;
     u32 boundTex[8];      // last bound per unit (frame texture index or copy id | 0x80000000)
     bool texDirty = true;
@@ -997,6 +998,9 @@ struct Recorder final : Backend {
         bool listed = false;
         for (u32 a : frame->copyAddrs) listed |= a == addr;
         if (!listed) frame->copyAddrs.push_back(addr);
+        bool before = false;
+        for (u32 a : prevCopyAddrs) before |= a == addr;
+        if (!before) frame->freshCopies = true;
         texDirty = true;
         bindEpoch++;
     }
@@ -1225,6 +1229,7 @@ struct Recorder final : Backend {
                 }
             }
         }
+        prevCopyAddrs = frame->copyAddrs;
         frame = frameQueue().publish(std::move(frame));
         resetBindings();
         snapshot();

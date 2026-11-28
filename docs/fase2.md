@@ -273,11 +273,33 @@ escribe en el log lo que dibujan los 2 cuadros siguientes. Con
 
 No hace falta volver a traducir.
 
+## 0.4.7: copias hechas con la pantalla en negro
+
+Con la 0.4.6 los botones de vehículos pasaron de vacíos a **negros**: el
+grabador ya los resolvía como copias, pero la GPU nunca hizo esas copias.
+
+- Mario Kart Wii dibuja los iconos mientras la pantalla está en negro (VI
+  en negro mientras carga la página). El host no dibujaba nada con la
+  pantalla en negro. Ahora los cuadros que hacen copias a textura se dibujan
+  igual, sin mostrarse (`Renderer::frameMakesTexCopies`).
+- Un cuadro con copias a un destino nuevo (`Frame::freshCopies`: el cuadro
+  anterior no copiaba ahí) compila sus shaders en el momento, sin pasarlos a
+  segundo plano: si no, la copia saldría sin los modelos cuyo shader aún se
+  compilaba. Las copias de cada cuadro (efectos) no esperan.
+- F12 anota en el log, para cada lote, los generadores de coordenadas, la
+  configuración del TEV y las texturas (para el ojo que falta).
+
+En las capturas de la 0.4.6 con `TUNA_DEBUG=1`, la vista "textura 0" ya
+muestra la cara con un solo ojo: el problema está en las coordenadas o la
+textura del ojo, no en la iluminación ni en el TEV.
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- Confirmar en la PC que los iconos y el modelo de los vehículos aparecen y
-  que el ruido de la carrera se fue.
-- El ojo que falta en los personajes: diagnosticarlo con F12 y las vistas de
-  depuración.
+- Confirmar los iconos de los vehículos.
+- El ojo que falta: el log de F12 en la selección de personaje.
+- El fantasma en la carrera (una imagen vieja de la pista sobre el piso y un
+  rectángulo oscuro): el log de F12 en carrera dirá qué copias hace el juego.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).
