@@ -44,23 +44,97 @@ capa de Tuna. Como ya no hay sobrescrituras para casi todo GX, el traductor
 convierte también esas funciones del SDK. El resultado (`generated/`) es
 código derivado de tu disco: se queda en tu PC, nunca en GitHub.
 
-## Lo que sigue
+## 0.3.0: el runtime sin Aurora
 
-Estos archivos de WiiCompiled usaban la capa GX vieja o Aurora y hay que
-adaptarlos para que el runtime compile sin Aurora:
+El runtime de WiiCompiled compila con `MKW_TUNA_GX=ON` (por defecto en la
+copia para Tuna) sin Aurora ni Dawn. Comprobado en x86: el runtime entero
+compila (`mkw_tuna_runtime_audit`) y, con `nm`, lo único sin definir es lo
+que pone el juego traducido (funciones `*_8xxxxxxx`, registro de funciones,
+`abi_bridge.cpp`, `os_alarm.cpp`, `runtime/game/`).
 
-- `runtime/src/hle/vi.cpp`: presenta el XFB con Aurora → `tuna_gx_end_frame`
-  y el renderer de Tuna.
-- `runtime/src/main.cpp`: ventana, bucle y eventos de Aurora → frontend SDL2
-  + GLES de Tuna.
-- `runtime/src/hle/os/os_cache.cpp`, `os_reset.cpp`: avisos a la capa GX
-  vieja (invalidar texturas, reinicio).
-- `runtime/src/dynamic_aspect.cpp`: relación de aspecto vía Aurora.
-- `runtime/src/hle/input/pad.cpp`, `wpad.cpp`, `wii_remote_input.cpp`:
-  `aurora_pad` y SDL3 → SDL2.
-- Fuera: `settings_overlay.cpp` (imgui), `src/vr/`, `steam_input_layout.cpp`,
-  `physical_wheel.cpp`, `voice_chat`, `discord_presence.cpp`.
-- `runtime/CMakeLists.txt`: opción sin Aurora/Dawn que agrega `tuna_gx`.
+### CMake
 
-El plan es compilar primero para x86 en WSL (con Mesa) para iterar rápido, y
-después para la consola.
+`runtime/cmake/TunaGx.cmake` (overlay) agrega `tuna_gx` y hace que
+`aurora::gx/pad/si/vi/mtx` sean alias de `mkw_tuna_gfx` (Tuna GX + GLES +
+SDL2). `RuntimeLibrary.cmake` y `PublicProducts.cmake` no cambian. De
+`aurora-main` solo quedan los encabezados del SDK (`dolphin/*.h`).
+
+### Qué se borra (`tools/tuna_drop.txt`)
+
+| Fuera | Por qué |
+|---|---|
+| `hle/gx` | la capa GX de Aurora (ya en 0.2.0) |
+| `settings_overlay`, `friend_code_keyboard`, `controller_mapping_wizard` | imgui de Aurora |
+| `dynamic_aspect` | relación de aspecto dinámica vía Aurora; la consola es 4:3 |
+| `src/vr/*` (menos `mkw_vr_culling.cpp`) | OpenXR |
+| `steam_input_layout`, `discord_presence`, `voice_chat`, `external_audio_macos` | servicios de escritorio |
+| `wii_remote_input`, `wiimote/`, `input_bindings`, `input_expr`, `motion_trick*`, `physical_wheel` | mandos con SDL3 (Wii Remote real, mapeos de Dolphin, volante USB) |
+
+Se borran de la copia, no solo de CMake: el traductor indexa las
+sobrescrituras de todo `runtime/src`. Por eso **hay que traducir de nuevo
+después de `fetch_sources.sh` 0.3.0**.
+
+### Qué se sustituye (overlay)
+
+- `include/aurora_events.h`: mismas funciones (`UpdateAuroraAndProcessEvents`,
+  `ExitForAuroraWindowClose`...) sobre `tuna_host`.
+- Encabezados sin implementación: `settings_overlay.h`, `steam_input_layout.h`,
+  `friend_code_keyboard.h`, `voice_chat.h`, `vr/openxr_integration.h`.
+- `src/tuna/tuna_runtime_stubs.cpp`: lo que los archivos borrados definían
+  (hilo GX → no hay; Wii Remote → ninguno; Discord, volante, agitar → no-op;
+  `VIConfigure`/`VISetFrameBufferScale` del VI de Aurora).
+- `include/tuna_gx_runtime.h`: `GxNotifyGuestRamDmaWrite` (os_cache) y
+  `g_gxFrameCount`.
+- `src/hle/input/pad.cpp`: PAD con SDL2 GameController (ver abajo).
+- `src/audio_backend.cpp` + `.h`: SDL2 con `SDL_QueueAudio` (120 ms de cola
+  como antes; la ganancia se aplica en software).
+
+### Qué se parchea (`patches/wiicompiled-runtime.patch`)
+
+- `main.cpp`: sin `aurora_initialize`; abre la ventana con `tuna_host_init`
+  (pantalla completa en aarch64, ventana de 640x480 en la PC;
+  `TUNA_FULLSCREEN=0/1` lo cambia) y cierra con `tuna_host_shutdown`.
+- `hle/vi.cpp`: en cada retrace vacía la FIFO a Tuna y, si Tuna publicó un
+  cuadro nuevo (termina en la copia EFB→XFB), lo presenta. Sin VR, imgui ni
+  hilo GX.
+- `hle/os/os_cache.cpp`: `tuna_gx_runtime.h` en lugar de `gx_internal.h`.
+- `hle/sc.cpp`: `SCGetAspectRatio` = 4:3 salvo que `Config.toml` pida
+  `widescreen = true`.
+- `CMakeLists.txt`: opción `MKW_TUNA_GX`, objetivo `mkw_tuna_runtime_audit`,
+  pruebas del host apagadas.
+
+### Frontend de Tuna (`tuna_gx/src/host.cpp`, `tuna_host.h`)
+
+SDL2 + GLES 3.2 sobre EGL (`SDL_HINT_VIDEO_X11_FORCE_EGL`: el renderer de
+Tuna crea un contexto compartido con EGL para su hilo de preparación). EFB de
+640x456 (× `resolution_multiplier`), copia al XFB a pantalla con barras en
+4:3 (`TUNA_STRETCH=1` llena la pantalla). Solo dibuja cuando hay un cuadro
+nuevo. Todo en el hilo principal (donde corren las fibras del juego).
+
+### Mandos
+
+El mando de la consola es el mando de GameCube del puerto 1 (otros gamepads,
+puertos 2-4). Posiciones de SDL: A abajo → A, B derecha → B, X izquierda → X,
+Y arriba → Y, L1 → L, R1/R2 → R, L2 y Select → Z, Start, cruceta, stick →
+stick, stick derecho → C-stick. `TUNA_PAD_SWAP_AB=1` cambia A/B y X/Y.
+Vibración con `SDL_GameControllerRumble`. Sin Wii Remote: WPAD/KPAD ven los
+canales vacíos (Mario Kart Wii acepta el mando de GameCube en todo).
+
+## Probar en la PC (WSL)
+
+```
+bash scripts/setup_wsl.sh                      # ahora también libsdl2-dev
+bash scripts/fetch_sources.sh
+TUNA_AUDIT=1 bash scripts/build_runtime.sh     # el runtime sin juego
+bash scripts/translate.sh                      # de nuevo, con la copia 0.3.0
+bash scripts/build_runtime.sh                  # sale build-runtime-x86_64/WiiCompiled
+```
+
+## Lo que falta
+
+- Probarlo con el juego: no se ha ejecutado con una GPU (aquí no hay Mesa).
+  Lo primero que puede fallar: el contexto EGL en WSLg, el tamaño del EFB que
+  usa Mario Kart Wii (608/640 × 456/528), y que el primer cuadro llegue.
+- Interrupciones del PE (tokens) si algún hilo del juego las espera.
+- aarch64: imagen Docker ARM64 con clang, SDL2 y GLES, y el paquete de
+  PortMaster.

@@ -1,0 +1,50 @@
+# Archivos de WiiCompiled que se borran de la copia para Tuna (third_party/
+# wiicompiled-tuna) antes de aplicar el overlay. Rutas desde la raíz de
+# WiiCompiled; una carpeta borra todo lo que tiene.
+#
+# Se borran (no solo se excluyen de CMake) porque el traductor indexa las
+# sobrescrituras de todo runtime/src: lo que quede aquí entraría al juego
+# traducido aunque no se compile.
+#
+# Capa GX de Aurora (la reemplaza hle/gx_tuna)
+runtime/src/hle/gx
+# Overlay de ajustes (imgui de Aurora), relación de aspecto dinámica
+runtime/src/settings_overlay.cpp
+runtime/src/dynamic_aspect.cpp
+runtime/src/friend_code_keyboard.cpp
+runtime/src/controller_mapping_wizard.cpp
+# Servicios de escritorio
+runtime/src/steam_input_layout.cpp
+runtime/src/discord_presence.cpp
+runtime/src/voice_chat.cpp
+runtime/src/external_audio_macos.cpp
+# Mandos con SDL3: Wii Remote real, mapeos de Dolphin, agitar, volante USB
+runtime/src/wii_remote_input.cpp
+runtime/src/wiimote
+runtime/src/input_bindings.cpp
+runtime/src/input_expr.cpp
+runtime/src/motion_trick.cpp
+runtime/src/motion_trick_detector.cpp
+runtime/src/physical_wheel.cpp
+# VR (OpenXR); queda vr/mkw_vr_culling.cpp, que reimplementa el recorte de
+# objetos del juego tal cual con la VR apagada
+runtime/src/vr/mkw_vr_first_person.cpp
+runtime/src/vr/character_body_ik.inl
+runtime/src/vr/mkw_vr_instrumentation.cpp
+runtime/src/vr/mkw_vr_policy.cpp
+runtime/src/vr/openxr_android.cpp
+runtime/src/vr/openxr_d3d12.cpp
+runtime/src/vr/openxr_diagnostics.cpp
+runtime/src/vr/openxr_driving.cpp
+runtime/src/vr/openxr_input.cpp
+runtime/src/vr/openxr_integration.cpp
+runtime/src/vr/openxr_metal.mm
+runtime/src/vr/openxr_passthrough.cpp
+runtime/src/vr/openxr_runtime.cpp
+runtime/src/vr/openxr_settings_panel.cpp
+runtime/src/vr/openxr_vulkan.cpp
+runtime/src/vr/openxr_vulkan_direct.cpp
+runtime/src/vr/openxr_vulkan_win32.cpp
+runtime/src/vr/openxr_wii_remote.cpp
+runtime/src/vr/visionos
+runtime/src/platform/visionos
