@@ -373,9 +373,33 @@ bien). Antes del brillo el juego dibuja las sombras en el alfa del EFB (lotes
 Los shaders cambian: la caché se rehace sola la primera vez. No hace falta
 volver a traducir.
 
+## 0.4.11: shaders de las copias parciales en el momento
+
+Con la 0.4.10 el rectángulo claro de la carrera desapareció: era el
+minimapa, que ahora sí dibuja la pista (usa texturas indirectas). Las copias
+de los ojos cambiaron (ya no sale el borde de un círculo, sino el brillo del
+ojo), pero a Mario le sigue faltando un ojo, también en la vista "textura 0":
+la textura de la cara se lee con una coordenada equivocada de ese lado.
+
+Con la caché de shaders rehecha, dos iconos de vehículos salieron negros otra
+vez: se copiaron antes de que sus shaders terminaran de compilar. Ahora los
+draws que terminan en una copia de una parte de la pantalla (iconos, ojos,
+pasos del brillo) compilan su shader en el momento. Los de una copia de la
+pantalla entera (la escena antes de un efecto) siguen en segundo plano: esa
+copia se repite cada cuadro y se corrige sola.
+
+Vistas de depuración nuevas (`TUNA_DEBUG=1`; `TUNA_VIEW=n` arranca en la
+vista n, F11 pasa a la siguiente):
+
+- 14: coordenada de textura 0 (su fracción en rojo y verde);
+- 15: coordenada de textura 0 en bruto (0..1 queda en el centro del rango);
+- 16: índice de la matriz con que se generó la coordenada 0 (por vértice o
+  el de los registros).
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- Confirmar el ojo.
-- El rectángulo de la carrera, con las capturas nuevas de F12.
+- El ojo: con las vistas 12, 14, 15 y 16 en la selección de personaje.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).

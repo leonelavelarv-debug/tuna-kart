@@ -127,6 +127,7 @@ std::string genVertexShader(const ShaderUid& u) {
     for (uint32_t i = 0; i < u.numTexGens; i++) o.w("out vec3 v_tex%u;\n", i);
     o.w("out float v_viewz;\nout float v_gxz;\n");
     if (u.cutaway) o.w("out vec3 v_eye;\n");
+    if (tunaDebugViews()) o.w("flat out uint v_dbgMidx;\n");  // Tuna Kart: vista 16
 
     // Matrix rows: slot bases come from the draw record (3 rows per slot).
     o.w("uint slotRow(uint rb, uint firstSlot, int idx) { return recs[rb + firstSlot + uint(idx / 3)] + uint(idx %% 3); }\n");
@@ -136,6 +137,7 @@ std::string genVertexShader(const ShaderUid& u) {
     o.w("  uint rb = vtxRec[u_firstOrdinal + uint(gl_VertexID)] * %uu;\n", (unsigned)kRecWords);
     o.w("  uint lbase = recs[rb + %uu];\n  uint pjbase = recs[rb + %uu];\n", (unsigned)kRecLights, (unsigned)kRecProj);
     o.w("  v_pix = recs[rb + %uu];\n", (unsigned)kRecPixel);
+    if (tunaDebugViews()) o.w("  v_dbgMidx = 0u;\n");
     o.w("  uint mA = recs[rb + %uu];\n  uint mB = recs[rb + %uu];\n", (unsigned)kRecMtxIdxA, (unsigned)kRecMtxIdxB);
     o.w("  vec4 proj[4] = vec4[4](st[pjbase], st[pjbase + 1u], st[pjbase + 2u], st[pjbase + 3u]);\n");
     o.w("  vec4 depthParams = st[pjbase + 4u];\n");
@@ -336,6 +338,7 @@ std::string genVertexShader(const ShaderUid& u) {
             }
         }
         o.w("    uint tr = slotRow(rb, %uu, midx);\n", (unsigned)kRecPosSlots);
+        if (i == 0 && tunaDebugViews()) o.w("    v_dbgMidx = uint(midx);\n");
         if (stq) {
             o.w("    vec3 t = mulRows(tr, src);\n");
         } else {
@@ -556,6 +559,7 @@ std::string genFragmentShader(const ShaderUid& u) {
     o.w("in vec4 v_clr0;\nin vec4 v_clr1;\n");
     for (uint32_t i = 0; i < u.numTexGens; i++) o.w("in vec3 v_tex%u;\n", i);
     o.w("in float v_viewz;\nin float v_gxz;\nout vec4 o_color;\n");
+    if (tunaDebugViews()) o.w("flat in uint v_dbgMidx;\n");
     o.w("vec2 projUv(vec3 t) { return (t.z != 0.0) ? t.xy / t.z : t.xy; }\n");
     o.w("int idot(ivec3 a, ivec3 b) { ivec3 t = a * b; return t.x + t.y + t.z; }\n");
     if (u.cutaway) {
@@ -843,6 +847,13 @@ std::string genFragmentShader(const ShaderUid& u) {
         o.w("  case 11: o_color = vec4(vec3(clamp(v_clr0.a, 0.0, 1.0)), 1.0); break;\n");
         if (u.numTexGens > 0) o.w("  case 12: o_color = vec4(texture(s_tex0, projUv(v_tex0)).rgb, 1.0); break;\n");
         o.w("  case 13: o_color = vec4(vec3(float(%u) / 16.0), 1.0); break;\n", u.numTevStages);
+        // Tuna Kart: la coordenada de textura 0 (fracción y en bruto) y el
+        // índice de la matriz con que se generó (3 bits por color).
+        if (u.numTexGens > 0) {
+            o.w("  case 14: o_color = vec4(fract(projUv(v_tex0)), 0.0, 1.0); break;\n");
+            o.w("  case 15: o_color = vec4(clamp(projUv(v_tex0) * 0.25 + 0.5, 0.0, 1.0), 0.0, 1.0); break;\n");
+        }
+        o.w("  case 16: o_color = vec4(float(v_dbgMidx & 3u) / 3.0, float((v_dbgMidx >> 2u) & 3u) / 3.0, float(v_dbgMidx >> 4u) / 3.0, 1.0); break;\n");
         o.w("  default: break;\n  }\n");
     }
     // Tuna: vistas de la iluminación (colores rasterizados de los canales).

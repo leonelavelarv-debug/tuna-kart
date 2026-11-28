@@ -174,6 +174,18 @@ void present(GLuint tex) {
 
 void onSignal(int) { sQuit.store(1); }
 
+// Vistas de depuración (TUNA_DEBUG=1): L3 en el mando, F11 en el teclado.
+void nextDebugView() {
+    static const char* kViews[] = {"normal", "rojo=con textura / verde=sin textura", "registro c0", "registro c1",
+                                   "registro c2", "registro prev", "konst 0", "konst 1", "konst 2", "konst 3",
+                                   "luz canal 0", "luz canal 0 alfa", "textura 0", "etapas TEV (gris)",
+                                   "coordenada de textura 0 (fraccion)", "coordenada de textura 0 (en bruto: 0..1 en el centro)",
+                                   "indice de matriz de la coordenada 0"};
+    const int n = (int)(sizeof(kViews) / sizeof(kViews[0]));
+    gpu::gTunaDebugView = (gpu::gTunaDebugView + 1) % n;
+    port_log("vista de depuración %d: %s", gpu::gTunaDebugView, kViews[gpu::gTunaDebugView]);
+}
+
 extern "C" void port_headless_write_png(const char* path, const unsigned char* rgba, int w, int h);
 
 void saveScreenshot() {
@@ -213,11 +225,7 @@ void handleHostKey(const SDL_Event& ev) {
         mkdirs(gpu::gTunaCopyDumpDir);
         gpu::gTunaCopyDumpFrames = 1;
     } else if (ev.key.keysym.sym == SDLK_F11 && gpu::tunaDebugViews()) {
-        static const char* kViews[] = {"normal", "rojo=con textura / verde=sin textura", "registro c0", "registro c1",
-                                       "registro c2", "registro prev", "konst 0", "konst 1", "konst 2", "konst 3",
-                                       "luz canal 0", "luz canal 0 alfa", "textura 0", "etapas TEV (gris)"};
-        gpu::gTunaDebugView = (gpu::gTunaDebugView + 1) % 14;
-        port_log("vista de depuración %d: %s", gpu::gTunaDebugView, kViews[gpu::gTunaDebugView]);
+        nextDebugView();
     }
 }
 
@@ -307,6 +315,11 @@ extern "C" int tuna_host_init(const TunaHostConfig* config) {
         sShotDir = (slash == std::string::npos ? std::string(".") : base.substr(0, slash)) + "/Capturas";
     }
     if (getenv("PETARI_GLVIS") || gpu::tunaDebugViews()) cache = "/tmp/tuna_cache_vis";
+    // Tuna Kart: TUNA_VIEW=n arranca en la vista de depuración n (con TUNA_DEBUG=1).
+    if (gpu::tunaDebugViews() && getenv("TUNA_VIEW")) {
+        gpu::gTunaDebugView = atoi(getenv("TUNA_VIEW")) - 1;
+        nextDebugView();
+    }
     mkdirs(cache);
     sShaderCache = cache + (gpu::gVsDataTextures ? "/shaders-vstex.bin" : "/shaders.bin");
     gpu::setShaderCachePath(sShaderCache.c_str());
@@ -363,11 +376,7 @@ extern "C" void tuna_host_debug_buttons(int l3, int r3) {
     if (!gpu::tunaDebugViews()) return;
     static bool l3Held, r3Held;
     if (l3 && !l3Held) {
-        static const char* kViews[] = {"normal", "rojo=con textura / verde=sin textura", "registro c0", "registro c1",
-                                       "registro c2", "registro prev", "konst 0", "konst 1", "konst 2", "konst 3",
-                                       "luz canal 0", "luz canal 0 alfa", "textura 0", "etapas TEV (gris)"};
-        gpu::gTunaDebugView = (gpu::gTunaDebugView + 1) % 14;
-        port_log("vista de depuración %d: %s", gpu::gTunaDebugView, kViews[gpu::gTunaDebugView]);
+        nextDebugView();
     }
     if (r3 && !r3Held) {
         port_log("== captura pedida con R3 ==");

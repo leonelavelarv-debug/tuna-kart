@@ -1622,9 +1622,34 @@ void Renderer::Impl::upload(Prepared& p, bool syncPrograms, int fbi) {
         }
     }
 
+    // Tuna Kart: los draws que terminan en una copia de EFB a textura de una
+    // parte de la pantalla (iconos de vehículos, ojos, pasos del brillo)
+    // compilan su shader en el momento: si no, la copia sale sin ellos, y una
+    // copia hecha una sola vez queda así. Los de una copia de la pantalla
+    // entera (la escena antes de un efecto) siguen en segundo plano: esa se
+    // repite cada cuadro y se corrige sola.
+    std::vector<char> syncUid(p.uids.size(), syncPrograms ? 1 : 0);
+    if (!syncPrograms) {
+        std::vector<u32> pendingUids;
+        for (const Item& it : p.items) {
+            if (it.type == IT_DRAW) {
+                pendingUids.push_back(it.uid);
+            } else if (it.type == IT_COPY) {
+                const bool toXfb = (it.copy[9] >> 14) & 1;
+                const u32 w = (it.copy[2] & 0x3FF) + 1, h = ((it.copy[2] >> 10) & 0x3FF) + 1;
+                const bool partial = (u64)w * h * 10 < (u64)p.nativeW * p.nativeH * 9;
+                if (!toXfb && partial) {
+                    for (u32 uid : pendingUids) {
+                        if (uid < syncUid.size()) syncUid[uid] = 1;
+                    }
+                }
+                pendingUids.clear();
+            }
+        }
+    }
     std::vector<GLuint> progs(p.uids.size());
     for (size_t i = 0; i < p.uids.size(); i++) {
-        progs[i] = program(p.uids[i], syncPrograms);
+        progs[i] = program(p.uids[i], syncUid[i] != 0);
     }
     p.pendingDraws = 0;
     for (Item& it : p.items) {
