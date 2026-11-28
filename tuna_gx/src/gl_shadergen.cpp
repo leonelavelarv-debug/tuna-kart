@@ -589,6 +589,7 @@ std::string genFragmentShader(const ShaderUid& u) {
     o.w("  ivec4 c1 = ivec4(round(tevReg[2] * 255.0));\n  ivec4 c2 = ivec4(round(tevReg[3] * 255.0));\n");
     o.w("  ivec4 tex = ivec4(0);\n  ivec4 ras = ivec4(0);\n  ivec3 kc = ivec3(0);\n  int ka = 0;\n");
     o.w("  ivec4 tevin_a, tevin_b, tevin_c, tevin_d;\n");
+    o.w("  vec2 tevcoord = vec2(0.0);\n");
     o.w("  const ivec3 comp16 = ivec3(1, 256, 0);\n  const ivec3 comp24 = ivec3(1, 256, 65536);\n");
     if (u.zTex) {
         o.w("  ivec4 ztex = ivec4(0);\n");
@@ -625,17 +626,61 @@ std::string genFragmentShader(const ShaderUid& u) {
             snprintf(b, sizeof(b), "projUv(v_tex%u)", coord);
             uv = b;
         }
+        // Tuna Kart: texturas indirectas completas, como la GPU de la Wii (y
+        // Dolphin): formato (8/5/4/3 bits), sesgo, matriz estática o
+        // dinámica (S/T), recorte de la coordenada normal ("wrap", incluido el
+        // modo que la pone en cero) y suma a la coordenada de la etapa
+        // anterior. Antes solo había la matriz estática sumada a la
+        // coordenada sin recortar: los ojos de Mario Kart Wii (el iris se
+        // mueve con una textura indirecta y "wrap" en cero) salían corridos.
+        // Unidades: texeles de la textura de esta etapa.
         uint32_t ind = u.indCmd[s];
-        if (u.numIndStages && ind) {
-            uint32_t bt = ind & 3, bias = (ind >> 4) & 7, mtx = (ind >> 9) & 15;
-            if (bt < u.numIndStages && (mtx & 3)) {
-                uint32_t m = (mtx & 3) - 1;
-                const char* bs = (bias & 1) ? "128.0" : "0.0";
-                const char* bt2 = (bias & 2) ? "128.0" : "0.0";
-                const char* bu = (bias & 4) ? "128.0" : "0.0";
-                char b[512];
-                snprintf(b, sizeof(b), "(%s + vec2(dot(indMtx[%u].xyz, ind%u - vec3(%s, %s, %s)), dot(indMtx[%u].xyz, ind%u - vec3(%s, %s, %s))) * texSize[%u].zw)",
-                         uv.c_str(), m * 2, bt, bs, bt2, bu, m * 2 + 1, bt, bs, bt2, bu, map);
+        const uint32_t bt = ind & 3, ifmt = (ind >> 2) & 3, ibias = (ind >> 4) & 7, mid = (ind >> 9) & 15;
+        const uint32_t sw = (ind >> 13) & 7, tw = (ind >> 16) & 7;
+        const bool addPrev = (ind >> 20) & 1;
+        const bool indActive = u.numIndStages && bt < u.numIndStages && (mid != 0 || sw != 0 || tw != 0 || addPrev);
+        if (u.numIndStages) {
+            char base[96];
+            if (coord < u.numTexGens) {
+                snprintf(base, sizeof(base), "(projUv(v_tex%u) / texSize[%u].zw)", coord, map);
+            } else {
+                snprintf(base, sizeof(base), "vec2(0.0)");
+            }
+            if (!indActive) {
+                o.w("  tevcoord = %s;\n", base);
+            } else {
+                o.w("  {\n    vec2 uvT = %s;\n    vec3 crd = ind%u;\n", base, bt);
+                static const char* kMod[4] = {nullptr, "32.0", "16.0", "8.0"};
+                if (ifmt) o.w("    crd = mod(crd, %s);\n", kMod[ifmt]);
+                const char* bv = ifmt ? "1.0" : "-128.0";
+                o.w("    crd += vec3(%s, %s, %s);\n", (ibias & 1) ? bv : "0.0", (ibias & 2) ? bv : "0.0", (ibias & 4) ? bv : "0.0");
+                o.w("    vec2 trans = vec2(0.0);\n");
+                const uint32_t m = (mid & 3) ? (mid & 3) - 1 : 3;
+                if (m < 3 && mid <= 3) {
+                    o.w("    trans = vec2(dot(indMtx[%u].xyz, crd), dot(indMtx[%u].xyz, crd));\n", m * 2, m * 2 + 1);
+                } else if (m < 3 && mid >= 5 && mid <= 7) {
+                    o.w("    trans = uvT * crd.x * indMtx[%u].w / 256.0;\n", m * 2);
+                } else if (m < 3 && mid >= 9 && mid <= 11) {
+                    o.w("    trans = uvT * crd.y * indMtx[%u].w / 256.0;\n", m * 2);
+                }
+                static const char* kWrap[8] = {nullptr, "256.0", "128.0", "64.0", "32.0", "16.0", nullptr, nullptr};
+                auto wrapExpr = [&](uint32_t w, const char* comp) {
+                    char b[64];
+                    if (w == 0 || w == 7) {
+                        snprintf(b, sizeof(b), "uvT.%s", comp);
+                    } else if (w == 6) {
+                        snprintf(b, sizeof(b), "0.0");
+                    } else {
+                        snprintf(b, sizeof(b), "mod(uvT.%s, %s)", comp, kWrap[w]);
+                    }
+                    return std::string(b);
+                };
+                o.w("    vec2 wrapped = vec2(%s, %s);\n", wrapExpr(sw, "x").c_str(), wrapExpr(tw, "y").c_str());
+                o.w("    tevcoord = %swrapped + trans;\n  }\n", addPrev ? "tevcoord + " : "");
+            }
+            if (indActive) {
+                char b[96];
+                snprintf(b, sizeof(b), "(tevcoord * texSize[%u].zw)", map);
                 uv = b;
             }
         }

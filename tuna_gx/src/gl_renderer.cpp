@@ -937,7 +937,7 @@ void Builder::fillPix(PixelState& b) {
         b.indMtx[m][0][0] = sv(ra) * sc;
         b.indMtx[m][0][1] = sv(rb) * sc;
         b.indMtx[m][0][2] = sv(rc) * sc;
-        b.indMtx[m][0][3] = 0.0f;
+        b.indMtx[m][0][3] = ldexpf(1.0f, scale);  // Tuna Kart: escala de las matrices dinámicas (S/T)
         b.indMtx[m][1][0] = sv(ra >> 11) * sc;
         b.indMtx[m][1][1] = sv(rb >> 11) * sc;
         b.indMtx[m][1][2] = sv(rc >> 11) * sc;
@@ -2010,6 +2010,7 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
         copyDumpFrame = this->cur->number;
         copyDumpSeq = 0;
     }
+    int dumpShots = 0, lastDumpKind = 0;
     if (cutActive) {
         const std::vector<ShaderUid>& frameUids = this->cur->uids;
         for (size_t i = 0; i < frameUids.size() && i < cutProgs.size(); i++) {
@@ -2263,6 +2264,19 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
         }
         if (!it.program || !it.idxCount) {
             continue;
+        }
+        if (dumpingCopies && copyDumpDir) {
+            // Tuna Kart (F12): el EFB antes de los lotes que solo escriben
+            // alfa (sombras) y de los que mezclan con el alfa del EFB.
+            const bool dstA = it.blend && (it.srcRGB == GL_DST_ALPHA || it.srcRGB == GL_ONE_MINUS_DST_ALPHA || it.dstRGB == GL_DST_ALPHA ||
+                                           it.dstRGB == GL_ONE_MINUS_DST_ALPHA);
+            const int kind = it.colorMask == 8 ? 1 : dstA ? 2 : 0;
+            if (kind && kind != lastDumpKind && dumpShots < 6) {
+                char name[96];
+                snprintf(name, sizeof(name), "efb_antes_del_lote_%02d_%s", ++dumpShots, kind == 1 ? "solo_alfa" : "mezcla_con_alfa_del_efb");
+                dumpTarget(cur->fbo, cur->width, cur->height, name);
+            }
+            lastDumpKind = kind;
         }
         EfbTarget& t = *cur;
         float fx = (float)t.width / (float)kEfbW, fy = (float)t.height / (float)kEfbH;  // Tuna Kart: EFB completo

@@ -343,8 +343,39 @@ XFB (`efb_completo_al_copiar_al_xfb`).
 
 No hace falta volver a traducir.
 
+## 0.4.10: texturas indirectas completas
+
+Las copias de F12 (0.4.9) mostraron que las texturas de los ojos (`COPY src
+0,456 32x32` y `32,456`) no tienen un ojo: solo el borde de un círculo,
+como si el iris estuviera corrido fuera de su cuadro. El iris se dibuja con
+una textura indirecta (con ella se mueve la mirada).
+
+El generador de shaders de Tuna solo sumaba la matriz estática a la
+coordenada normal. Ahora sigue a la GPU de la Wii (como Dolphin), en texeles
+de la textura de cada etapa:
+
+- formato de las coordenadas indirectas (8, 5, 4 o 3 bits) y su sesgo
+  (-128 con 8 bits, +1 con los demás);
+- matriz estática, o dinámica S/T (coordenada normal por S o T, con la escala
+  de la matriz, guardada en `indMtx[...].w`);
+- recorte de la coordenada normal ("wrap" 256/128/64/32/16, o **cero**: la
+  coordenada sale solo de la textura indirecta);
+- suma a la coordenada de la etapa anterior (`tevcoord`, "add prev").
+
+Las etapas sin indirecta usan la coordenada de siempre.
+
+El rectángulo claro de la carrera no viene del brillo (sus copias están
+bien). Antes del brillo el juego dibuja las sombras en el alfa del EFB (lotes
+`cmask 8`, suma y resta) y oscurece con un cuadro que mezcla con ese alfa
+(`blend 304,305`). Para verlo, F12 guarda además el EFB antes de esos lotes
+(`efb_antes_del_lote_NN_solo_alfa` / `_mezcla_con_alfa_del_efb`).
+
+Los shaders cambian: la caché se rehace sola la primera vez. No hace falta
+volver a traducir.
+
 ## Lo que falta
 
-- Con las copias de F12: el ojo derecho y el rectángulo del brillo.
+- Confirmar el ojo.
+- El rectángulo de la carrera, con las capturas nuevas de F12.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).
