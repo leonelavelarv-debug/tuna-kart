@@ -180,7 +180,7 @@ void nextDebugView() {
                                    "registro c2", "registro prev", "konst 0", "konst 1", "konst 2", "konst 3",
                                    "luz canal 0", "luz canal 0 alfa", "textura 0", "etapas TEV (gris)",
                                    "coordenada de textura 0 (fraccion)", "coordenada de textura 0 (en bruto: 0..1 en el centro)",
-                                   "indice de matriz de la coordenada 0"};
+                                   "indice de matriz de la coordenada 0", "textura 0 solo en los modelos"};
     const int n = (int)(sizeof(kViews) / sizeof(kViews[0]));
     gpu::gTunaDebugView = (gpu::gTunaDebugView + 1) % n;
     port_log("vista de depuración %d: %s", gpu::gTunaDebugView, kViews[gpu::gTunaDebugView]);

@@ -10,6 +10,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
 #include <deque>
 #include <vector>
 
@@ -163,7 +164,9 @@ public:
 private:
     std::mutex mLock;
     std::shared_ptr<const Frame> mLatest;
+    static constexpr size_t kMaxMust = 6;
     std::deque<std::shared_ptr<const Frame>> mMust;
+    std::condition_variable mMustCv;  // Tuna Kart: el juego espera si la cola de obligatorios está llena
     uint64_t mRequested = 0;
     std::vector<std::unique_ptr<Frame>> mFree;
     std::atomic<uint64_t> mLatestNumber{0};

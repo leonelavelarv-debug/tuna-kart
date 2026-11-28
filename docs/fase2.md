@@ -398,8 +398,25 @@ vista n, F11 pasa a la siguiente):
 
 No hace falta volver a traducir.
 
+## 0.4.12: el juego espera al renderer en vez de tirar cuadros con copias
+
+Con la 0.4.11 el tercer icono de vehículo salió negro. La página dibuja los
+iconos de todos los vehículos al cargar, uno por cuadro; el renderer en la PC
+(llvmpipe) dibuja ~20 cuadros por segundo, y la cola de cuadros obligatorios
+(los que tienen copias que no se repiten) tenía 4 lugares y tiraba el más
+viejo al llenarse. Ahora tiene 6 y, llena, `FrameQueue::publish` hace esperar
+al juego (hasta 2 s) a que el renderer tome uno, como si la GPU estuviera
+ocupada.
+
+Las vistas 14 a 16 de la 0.4.11 quedaron tapadas por el fondo del menú, que
+se dibuja después a pantalla completa. Ahora solo se aplican a los modelos con
+matrices por vértice (personajes, karts); lo demás se dibuja normal. Vista 17:
+la textura 0, también solo en esos modelos.
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- El ojo: con las vistas 12, 14, 15 y 16 en la selección de personaje.
+- El ojo: vistas 14, 15, 16 y 17 en la selección de personaje.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).

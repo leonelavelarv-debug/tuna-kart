@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <chrono>
+
 #include <unordered_map>
 
 #include "gpu.h"
@@ -35,7 +37,15 @@ std::unique_ptr<Frame> FrameQueue::publish(std::unique_ptr<Frame> f) {
     // un cuadro lo devuelve a mFree, que también toma mLock.
     std::shared_ptr<const Frame> dropped;
     {
-        std::lock_guard<std::mutex> lock(mLock);
+        std::unique_lock<std::mutex> lock(mLock);
+        // Tuna Kart: con la cola de cuadros obligatorios llena, el juego
+        // espera a que el renderer los tome (como si la GPU estuviera
+        // ocupada) en vez de tirar uno: Mario Kart Wii dibuja los iconos de
+        // todos los vehículos al cargar la página, uno por cuadro. Como mucho
+        // 2 s, por si el renderer se detuvo.
+        if (mMust.size() >= kMaxMust) {
+            mMustCv.wait_for(lock, std::chrono::seconds(2), [&] { return mMust.size() < kMaxMust; });
+        }
         mLatestNumber.store(raw->number);
         mLatest.swap(shared);
         // Tuna Kart: el cuadro reemplazado sin que el renderer lo tomara se
@@ -43,7 +53,7 @@ std::unique_ptr<Frame> FrameQueue::publish(std::unique_ptr<Frame> f) {
         if (shared && shared->number > mRequested) {
             const bool keep = losesCopies(*shared, *raw);
             if (keep) {
-                if (mMust.size() >= 4) {
+                if (mMust.size() >= kMaxMust) {
                     dropped = std::move(mMust.front());
                     mMust.pop_front();
                 }
@@ -99,6 +109,7 @@ std::shared_ptr<const Frame> FrameQueue::next(uint64_t after, bool* must) {
             f = std::move(mMust.front());
             mMust.pop_front();
             *must = true;
+            mMustCv.notify_all();
         } else if (mLatest && mLatest->number > after) {
             f = mLatest;
             *must = false;

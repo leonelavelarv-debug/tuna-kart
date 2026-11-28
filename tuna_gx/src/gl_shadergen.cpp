@@ -849,11 +849,14 @@ std::string genFragmentShader(const ShaderUid& u) {
         o.w("  case 13: o_color = vec4(vec3(float(%u) / 16.0), 1.0); break;\n", u.numTevStages);
         // Tuna Kart: la coordenada de textura 0 (fracción y en bruto) y el
         // índice de la matriz con que se generó (3 bits por color).
-        if (u.numTexGens > 0) {
+        // Solo en los modelos con matrices por vértice (personajes, karts):
+        // lo demás (menús, fondos) se dibuja normal para no taparlos.
+        if (u.numTexGens > 0 && (u.vtxFlags & VF_TEXMTX)) {
             o.w("  case 14: o_color = vec4(fract(projUv(v_tex0)), 0.0, 1.0); break;\n");
             o.w("  case 15: o_color = vec4(clamp(projUv(v_tex0) * 0.25 + 0.5, 0.0, 1.0), 0.0, 1.0); break;\n");
+            o.w("  case 16: o_color = vec4(float(v_dbgMidx & 3u) / 3.0, float((v_dbgMidx >> 2u) & 3u) / 3.0, float(v_dbgMidx >> 4u) / 3.0, 1.0); break;\n");
+            o.w("  case 17: o_color = vec4(texture(s_tex0, projUv(v_tex0)).rgb, 1.0); break;\n");
         }
-        o.w("  case 16: o_color = vec4(float(v_dbgMidx & 3u) / 3.0, float((v_dbgMidx >> 2u) & 3u) / 3.0, float(v_dbgMidx >> 4u) / 3.0, 1.0); break;\n");
         o.w("  default: break;\n  }\n");
     }
     // Tuna: vistas de la iluminación (colores rasterizados de los canales).
