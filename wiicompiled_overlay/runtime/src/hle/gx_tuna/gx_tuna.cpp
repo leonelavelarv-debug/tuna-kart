@@ -13,18 +13,21 @@
 // GX_HLE_FIFO_Write* (memory.cpp) y de ahí a tuna_gx.
 //
 // Las direcciones son las del PAL (MKW_GADDR las lleva a la región del disco).
+#include <atomic>
 #include <cstring>
 
 #include "guest_abi/cpu_context.h"
 #include "guest_abi/guest_region.h"
 #include "guest_flat_memory.h"
 #include "guest_function_imports.h"
+#include "guest_interrupt_context.h"
 #include "hle_stubs.h"
 #include "memory.h"
 #include "runtime_log.h"
 #include "tuna_gx.h"
 
 void TunaGx_AfterFlush();
+extern "C" void GX__FinishInterruptHandler_8016ed94();
 
 extern "C" uint32_t __OSSetInterruptHandler_801a65f8_hle(uint32_t interrupt, uint32_t handler);
 extern "C" uint32_t __OSUnmaskInterrupts_801a69bc_hle(uint32_t mask);
@@ -41,6 +44,22 @@ const uint32_t kDlCountAddr = MKW_GADDR(803440AC);
 constexpr uint32_t kDlWrapFlagOffset = 0x20;
 const uint32_t kGxDrawDoneFlagAddr = MKW_GADDR(803867d8);
 
+// ------------------------------------------------- draw done del juego --
+// El callback de GXSetDrawDoneCallback (EGG: el que pasa el XFB copiado al VI)
+// lo llama, en la consola, la interrupción "finish" del PE. Aquí se guarda y
+// se llama en GXDrawDone y cuando Tuna procesa un draw done no bloqueante
+// (BP 0x45, GXSetDrawDone), en contexto de interrupción.
+std::atomic<uint32_t> sDrawDoneCb{0};
+std::atomic<bool> sFinishPending{false};
+
+// Diagnóstico: las primeras veces de cada evento van al log.
+std::atomic<int> sLogCopyDisp{0}, sLogSetCb{0}, sLogCb{0};
+constexpr int kLogFirst = 6;
+
+void onTunaIrq(int irq) {
+    if (irq == TUNA_GX_IRQ_PE_FINISH) sFinishPending.store(true);
+}
+
 // ------------------------------------------------------------ memoria --
 bool sMemoryBound = false;
 
@@ -50,6 +69,7 @@ void bindMemory() {
     uint8_t* mem2 = static_cast<uint8_t*>(Memory::GetPointer(0x90000000u, 0x04000000u));
     tuna_gx_set_memory(mem1, 0x01800000u, mem2, 0x04000000u);
     tuna_gx_init();
+    tuna_gx_set_irq_callback(&onTunaIrq);
     sMemoryBound = true;
     RT_LOGF(RT_TAG_GX, "tuna-gx: MEM1 %p, MEM2 %p\n", static_cast<void*>(mem1), static_cast<void*>(mem2));
 }
@@ -327,15 +347,27 @@ extern "C" void GX__Flush_8016e654() {
     if (!sDl.active) {
         tuna_gx_flush();
         TunaGx_AfterFlush();
+        // Un GXSetDrawDone (no bloqueante) que Tuna ya procesó: su
+        // interrupción, si el juego las tiene habilitadas.
+        if (sFinishPending.load() && OS_HLE_InterruptsEnabled()) {
+            GX__FinishInterruptHandler_8016ed94();
+        }
     }
 }
 PPC_NATIVE_OVERRIDE_VOID(8016e654, GX__Flush_8016e654, (), ());
 
 extern "C" void GX__FinishInterruptHandler_8016ed94() {
+    sFinishPending.store(false);
     try {
         if (uint32_t gd = gxData()) Memory::Write16(gd + 0x0Au, static_cast<uint16_t>(Memory::Read16(gd + 0x0Au) | 0x0008u));
         Memory::Write8(kGxDrawDoneFlagAddr, 1);
     } catch (const Memory::AccessViolation&) {
+    }
+    // Como __GXFinishInterruptHandler del SDK: el callback del juego.
+    if (const uint32_t cb = sDrawDoneCb.load()) {
+        if (sLogCb.fetch_add(1) < kLogFirst) RT_LOGF(RT_TAG_GX, "tuna-gx: callback de draw done 0x%08X\n", cb);
+        GuestInterruptCallbackContext interrupt;
+        InvokeIndirectCpu(cb, interrupt.get());
     }
 }
 PPC_NATIVE_OVERRIDE_VOID(8016ed94, GX__FinishInterruptHandler_8016ed94, (), ());
@@ -375,6 +407,10 @@ PPC_NATIVE_OVERRIDE_VOID(8016e9fc, GX__SetDrawSync_8016e9fc, (CpuContext* ctx), 
 // 53 000 draws cortados a los 16 MB).
 extern "C" void GX__CopyDisp_8016fc38(CpuContext* ctx) {
     const uint32_t xfb = static_cast<uint32_t>(ctx->gpr[3]);
+    if (sLogCopyDisp.fetch_add(1) < kLogFirst) {
+        RT_LOGF(RT_TAG_GX, "tuna-gx: GXCopyDisp -> XFB 0x%08X (cuadro grabado %llu)\n", xfb,
+                static_cast<unsigned long long>(tuna_gx_recording_frame()));
+    }
     MKW_GUEST_NEXT(8016fc38)(ctx);
     if (!sDl.active) {
         VI_HLE_SetXfbReady(xfb);
@@ -382,3 +418,11 @@ extern "C" void GX__CopyDisp_8016fc38(CpuContext* ctx) {
     }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8016FC38, GX__CopyDisp_8016fc38, "GX__CopyDisp_8016fc38");
+
+// GXSetDrawDoneCallback: el callback queda aquí (lo llama
+// GX__FinishInterruptHandler); devuelve el anterior, como el SDK.
+extern "C" uint32_t GX__SetDrawDoneCallback_8016ed50(uint32_t cb) {
+    if (sLogSetCb.fetch_add(1) < kLogFirst) RT_LOGF(RT_TAG_GX, "tuna-gx: GXSetDrawDoneCallback(0x%08X)\n", cb);
+    return sDrawDoneCb.exchange(cb);
+}
+PPC_NATIVE_OVERRIDE(8016ed50, GX__SetDrawDoneCallback_8016ed50, uint32_t, (uint32_t cb), (cb));

@@ -198,6 +198,23 @@ volver a traducir.
 En WSL sin aceleración (`DRI3 error` → llvmpipe) el render va por software:
 sirve para ver la imagen, no para medir.
 
+## 0.4.4: el callback de draw done
+
+Con la 0.4.3 el juego seguía sin copiar más de una vez. La pantalla asíncrona
+de EGG copia solo si el administrador de XFB está listo; después registra un
+callback con `GXSetDrawDoneCallback` que, cuando la GPU termina, pasa el XFB
+copiado al VI (`VISetNextFrameBuffer`). En la consola lo llama la
+interrupción "finish" del PE (`__GXFinishInterruptHandler`); el reemplazo de
+ese manejador en `gx_tuna.cpp` solo levantaba banderas.
+
+- `GXSetDrawDoneCallback` queda en `gx_tuna.cpp` y el manejador lo llama en
+  contexto de interrupción (`GuestInterruptCallbackContext`), en `GXDrawDone`
+  y cuando Tuna procesa un draw done no bloqueante (BP 0x45) al vaciar la FIFO.
+- Diagnóstico en el log (las primeras 6 veces): `GXCopyDisp -> XFB`,
+  `GXSetDrawDoneCallback(...)`, `callback de draw done ...`.
+
+Hay que volver a traducir (sobrescritura nueva).
+
 ## Lo que falta
 
 - Probarlo con el juego: no se ha ejecutado con una GPU (aquí no hay Mesa).
