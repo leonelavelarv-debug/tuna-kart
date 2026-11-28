@@ -532,6 +532,8 @@ bool gVsDataTextures = false;
 
 int gTunaDebugView = 0;
 volatile int gTunaCaptureFrames = 0;
+volatile int gTunaCopyDumpFrames = 0;
+char gTunaCopyDumpDir[512];
 
 bool tunaDebugViews() {
     static const bool on = debugEnv("TUNA_DEBUG") && strcmp(debugEnv("TUNA_DEBUG"), "0") != 0;

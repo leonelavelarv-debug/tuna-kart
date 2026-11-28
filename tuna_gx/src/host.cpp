@@ -204,6 +204,14 @@ void handleHostKey(const SDL_Event& ev) {
         sShotPending = true;
         port_log("== captura pedida con F12 ==");
         gpu::gTunaCaptureFrames = 2;
+        // Las copias de EFB del siguiente cuadro, en una carpeta propia.
+        time_t t = time(nullptr);
+        struct tm tmv;
+        localtime_r(&t, &tmv);
+        snprintf(gpu::gTunaCopyDumpDir, sizeof(gpu::gTunaCopyDumpDir), "%s/copias_%02d%02d%02d", sShotDir.c_str(), tmv.tm_hour, tmv.tm_min,
+                 tmv.tm_sec);
+        mkdirs(gpu::gTunaCopyDumpDir);
+        gpu::gTunaCopyDumpFrames = 1;
     } else if (ev.key.keysym.sym == SDLK_F11 && gpu::tunaDebugViews()) {
         static const char* kViews[] = {"normal", "rojo=con textura / verde=sin textura", "registro c0", "registro c1",
                                        "registro c2", "registro prev", "konst 0", "konst 1", "konst 2", "konst 3",

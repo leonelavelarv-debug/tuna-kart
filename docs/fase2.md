@@ -319,8 +319,32 @@ estira a la pantalla 4:3 como antes.
 
 No hace falta volver a traducir.
 
+## 0.4.9: F12 guarda las copias de EFB
+
+Con la 0.4.8 la imagen vieja de la pista desapareció de la carrera y el
+modelo grande del vehículo apareció en su selección. Quedan:
+
+- **El ojo derecho de los personajes.** El log muestra el mecanismo: el
+  juego dibuja los ojos en la franja oculta (viewport `0,456 608x72`, quads
+  con textura indirecta: la dirección de la mirada) y los copia
+  (`COPY src 0,456 32x32` ojo izquierdo, `src 32,456` ojo derecho). La cara
+  los usa en los mapas 1 y 2 (generadores 1 y 2 desde la normal, `05086`).
+  El izquierdo sale; el derecho no.
+- **Un rectángulo más claro abajo a la derecha en la carrera** (desde
+  ~369,197 nativo). El brillo hace: copia de la escena entera, copia del
+  rincón visible 488,414 120x42 (para restaurarlo al final), reducción a la
+  esquina 488,414 152x114, umbral (copia I8), desenfoque de 8 muestras, y
+  suma a pantalla completa (`blend 307,1`).
+
+Para verlos, F12 ahora guarda también, en `Capturas/copias_HHMMSS/`, cada
+copia de EFB del siguiente cuadro dibujado (`copia_NN_destino_fmt_src_WxH`,
+en orden, con su alfa aparte) y el EFB completo de 640x528 al copiarlo al
+XFB (`efb_completo_al_copiar_al_xfb`).
+
+No hace falta volver a traducir.
+
 ## Lo que falta
 
-- Confirmar el ojo y la carrera sin fantasma.
+- Con las copias de F12: el ojo derecho y el rectángulo del brillo.
 - aarch64: `scripts/build_aarch64.sh` (Docker ARM64) y el paquete de PortMaster.
 - Medir el rendimiento en la RG35XX H (Mali-G31).

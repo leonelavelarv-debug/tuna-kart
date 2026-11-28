@@ -393,6 +393,7 @@ struct Renderer::Impl {
     void requestLatest();
     void execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud, HudMode hudMode, Renderer& r);
     void doCopy(const Item& it, EfbTarget& src, Renderer& r, bool vr);
+    void dumpTarget(GLuint fbo, int w, int h, const char* name);
     CopyTex& copyTex(u64 key, int w, int h);
     void evictCopies();
     std::unordered_map<u64, CopyTex>::iterator findCopy(u32 addr, bool kept);
@@ -400,6 +401,8 @@ struct Renderer::Impl {
     int hudDraws = 0;              // draws the last execute() sent to the HUD target
     bool dumpingCopies = false;    // PETARI_COPYDUMP, this replay
     u64 copyDumpFrame = ~0ull;     // last frame dumped
+    const char* copyDumpDir = nullptr;  // Tuna Kart: PETARI_COPYDUMP o la carpeta de F12
+    int copyDumpSeq = 0;               // Tuna Kart: orden de las copias en el cuadro
 };
 
 // ---------------------------------------------------------------------------
@@ -1782,6 +1785,33 @@ void logItems(const Prepared& p, bool detail) {
 // ---------------------------------------------------------------------------
 // Execute
 // ---------------------------------------------------------------------------
+// Tuna Kart: un framebuffer como PNG (de arriba abajo), en color opaco y,
+// aparte, su alfa en gris.
+void Renderer::Impl::dumpTarget(GLuint fbo, int w, int h, const char* name) {
+    std::vector<u8> px((size_t)w * h * 4), img((size_t)w * h * 4), alpha((size_t)w * h * 4);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    for (int y = 0; y < h; y++) {
+        const u8* srow = &px[(size_t)(h - 1 - y) * w * 4];
+        u8* crow = &img[(size_t)y * w * 4];
+        u8* arow = &alpha[(size_t)y * w * 4];
+        for (int x = 0; x < w; x++) {
+            crow[x * 4 + 0] = srow[x * 4 + 0];
+            crow[x * 4 + 1] = srow[x * 4 + 1];
+            crow[x * 4 + 2] = srow[x * 4 + 2];
+            crow[x * 4 + 3] = 255;
+            arow[x * 4 + 0] = arow[x * 4 + 1] = arow[x * 4 + 2] = srow[x * 4 + 3];
+            arow[x * 4 + 3] = 255;
+        }
+    }
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/%s.png", copyDumpDir, name);
+    port_headless_write_png(path, img.data(), w, h);
+    snprintf(path, sizeof(path), "%s/%s_alfa.png", copyDumpDir, name);
+    port_headless_write_png(path, alpha.data(), w, h);
+}
+
 void Renderer::Impl::doCopy(const Item& it, EfbTarget& src, Renderer& r, bool vr) {
     u32 nativeW = cur->nativeW, nativeH = cur->nativeH;
     const u32* cp = it.copy;
@@ -1803,6 +1833,9 @@ void Renderer::Impl::doCopy(const Item& it, EfbTarget& src, Renderer& r, bool vr
     int sy1 = src.height - (int)lroundf(y * fy), sy0 = src.height - (int)lroundf((y + h) * fy);
 
     if (toXfb) {
+        if (dumpingCopies && copyDumpDir) {
+            dumpTarget(src.fbo, src.width, src.height, "efb_completo_al_copiar_al_xfb");
+        }
         if (!vr) {
             int dw = sx1 - sx0, dh = sy1 - sy0;
             CopyTex& xfb = copyTex(kXfbCopyKey, dw, dh);
@@ -1884,16 +1917,12 @@ void Renderer::Impl::doCopy(const Item& it, EfbTarget& src, Renderer& r, bool vr
         glBindSampler(1, 0);
         glBindVertexArray(copyVao);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        if (dumpingCopies) {
-            // PETARI_COPYDUMP=<dir>: the copies of each frame's first flat
-            // replay as <dir>/copy_<frame>_<id>_fmt<f>_<w>x<h>.png (rows
-            // bottom-up, so the image appears upside down).
-            std::vector<u8> px((size_t)dw * dh * 4);
-            glReadPixels(0, 0, dw, dh, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-            for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
-            char path[512];
-            snprintf(path, sizeof(path), "%s/copy_%llu_%x_fmt%x_%dx%d.png", debugEnv("PETARI_COPYDUMP"), (unsigned long long)cur->number, id, fmt, dw, dh);
-            port_headless_write_png(path, px.data(), dw, dh);
+        if (dumpingCopies && copyDumpDir) {
+            // PETARI_COPYDUMP=<dir> (o F12): las copias del cuadro como
+            // <dir>/copia_<n>_<destino>_fmt<f>_<w>x<h>[_alfa].png, en orden.
+            char name[256];
+            snprintf(name, sizeof(name), "copia_%02d_%06x_fmt%x_src%d,%d_%dx%d", ++copyDumpSeq, cp[3] & 0xFFFFFF, fmt, x, y, dw, dh);
+            dumpTarget(dst.fbo, dw, dh, name);
         }
     }
 
@@ -1970,8 +1999,16 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
     // PETARI_COPYDUMP_EYE=1: the left eye's copies instead of the flat replay's.
     static const bool sDumpEye = debugEnv("PETARI_COPYDUMP_EYE") != nullptr;
     dumpingCopies = (sDumpEye ? (eye && eye->index == 0) : !eye) && debugEnv("PETARI_COPYDUMP") && copyDumpFrame != this->cur->number;
+    copyDumpDir = dumpingCopies ? debugEnv("PETARI_COPYDUMP") : nullptr;
+    if (!dumpingCopies && !eye && gTunaCopyDumpFrames > 0 && copyDumpFrame != this->cur->number) {
+        gTunaCopyDumpFrames = gTunaCopyDumpFrames - 1;
+        dumpingCopies = true;
+        copyDumpDir = gTunaCopyDumpDir;
+        port_log("copias del cuadro %llu en %s", (unsigned long long)this->cur->number, copyDumpDir);
+    }
     if (dumpingCopies) {
         copyDumpFrame = this->cur->number;
+        copyDumpSeq = 0;
     }
     if (cutActive) {
         const std::vector<ShaderUid>& frameUids = this->cur->uids;

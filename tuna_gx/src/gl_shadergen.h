@@ -65,6 +65,10 @@ extern bool gVsDataTextures;
 extern int gTunaDebugView;
 // Tuna: cuántos cuadros más volcar al log (lista de draws/copias), R3 con TUNA_DEBUG=1.
 extern volatile int gTunaCaptureFrames;
+// Tuna Kart: F12 guarda las copias de EFB del siguiente cuadro dibujado (y el
+// EFB completo al copiarlo al XFB) como PNG en esta carpeta.
+extern volatile int gTunaCopyDumpFrames;
+extern char gTunaCopyDumpDir[512];
 bool tunaDebugViews();
 
 std::string genVertexShader(const ShaderUid& uid);
