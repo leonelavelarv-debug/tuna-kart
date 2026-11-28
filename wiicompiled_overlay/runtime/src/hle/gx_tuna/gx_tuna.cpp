@@ -1,5 +1,8 @@
 // Tuna Kart: la capa GX del runtime de WiiCompiled sin Aurora.
 //
+// 0.4.1: GXInit es el del juego; los registros CP/PE/PI/MEM tienen copia en
+// memoria (TunaGx_MmioRead/Write).
+//
 // Con Aurora, WiiCompiled sobrescribía cada función GX del SDK para llamar a
 // la API "a nivel de código" de Aurora (hle/gx, ~340 sobrescrituras, 206 de
 // ellas paradas fatales). La GPU de Tuna entiende los registros de la GPU de
@@ -113,7 +116,11 @@ extern "C" void GX_HLE_FIFO_WriteBurst(const uint8_t* data, uint32_t sizeBytes) 
 }
 
 // ---------------------------------------------------------------- inicio --
+// GXInit (el del juego) llama a esto: aquí Tuna se engancha a la memoria.
 extern "C" void __GX__FifoInit_8016d180() {
+    bindMemory();
+    sDl = DisplayList{};
+    RT_LOGF(RT_TAG_GX, "tuna-gx: GXInit del juego; los comandos GX van a Tuna\n");
     const uint32_t kCpuFifoObjAddr = MKW_GADDR(80343de4);
     const uint32_t kGpFifoObjAddr = MKW_GADDR(80343dc0);
     try {
@@ -159,50 +166,77 @@ PPC_NATIVE_OVERRIDE_VOID(8016b720, __GX__InitRevisionBits_8016b720, (), ());
 extern "C" void GX__ResetWriteGatherPipe_8016e6b0() {}
 PPC_NATIVE_OVERRIDE_VOID(8016e6b0, GX__ResetWriteGatherPipe_8016e6b0, (), ());
 
-// GXInit: el estado del SDK en memoria del invitado como lo deja el original,
-// sin tocar registros de hardware; después el SDK manda su estado inicial por
-// la FIFO como siempre.
-extern "C" uint32_t GX__Init_8016b850(uint32_t fifoBase, uint32_t fifoSize) {
-    const uint32_t kFifoObjAddr = MKW_GADDR(80343740);
-    const uint32_t kGXDataAddr = MKW_GADDR(803437C0);
-    bindMemory();
-    try {
-        for (uint32_t o = 0; o < 0x600u; o += 4) Memory::Write32(kGXDataAddr + o, 0);
-        Memory::Write8(kGXDataAddr + 0x5f8, 0);
-        Memory::Write8(kGXDataAddr + 0x5f9, 1);
-        Memory::Write8(kGXDataAddr + 0x5fa, 1);
-        Memory::Write32(kGXDataPtrAddr, kGXDataAddr);
-        sDl = DisplayList{};
-    } catch (const Memory::AccessViolation& e) {
-        RT_LOGF(RT_TAG_GX, "tuna-gx: GXInit no pudo escribir GXData: %s\n", e.what());
+// GXInit: corre el del juego (traducido). Hasta la 0.4.0 aquí había una
+// versión propia que dejaba en cero las regiones de TMEM y los callbacks de
+// región de textura/TLUT (__GXDefaultTexRegionCallback): GXLoadTexObj llamaba
+// a 0x0 en la pantalla de advertencia. El original lo deja todo como el SDK y
+// manda su estado inicial por la FIFO (__GXInitGX); sus accesos a los
+// registros de la GPU los atiende TunaGx_MmioRead/Write (abajo).
+
+// ------------------------------------------- registros CP/PE/PI/MEM --
+// El SDK GX lee y escribe registros de hardware (CP 0xCC000000, PE
+// 0xCC001000, PI 0xCC003000, MEM 0xCC004000): métricas, Poke*, estado de la
+// FIFO. La GPU real es Tuna, así que basta una copia en memoria: lo escrito
+// se lee igual, con lo que sí importa calculado (CP en reposo, token del PE).
+// memory.cpp llama aquí antes de bloquear un acceso a MMIO.
+namespace {
+uint16_t sGxRegs[4][0x800];
+
+int gxRegBlock(uint32_t addr) {
+    switch (addr & 0xFFFFF000u) {
+    case 0xCC000000u: return 0;  // CP
+    case 0xCC001000u: return 1;  // PE
+    case 0xCC003000u: return 2;  // PI
+    case 0xCC004000u: return 3;  // MEM
+    default: return -1;
     }
-    __GX__FifoInit_8016d180();
-    __GX__PEInit_8016ee14();
-    try {
-        if (uint32_t gd = gxData()) {
-            Memory::Write32(gd + 0x254, 0);
-            Memory::Write32(gd + 0x174, 0x0f0000ff);
-            Memory::Write32(gd + 0x7c, 0x22000000);
-            Memory::Write32(gd + 0x170, 0x27000000);
-            const uint32_t baseRegs[] = {0x30, 0x38};
-            for (int i = 0; i < 2; ++i) {
-                uint32_t r = baseRegs[i];
-                Memory::Write32(gd + 0x108 + i * 0x10, r << 24);
-                Memory::Write32(gd + 0x128 + i * 0x10, (r + 1) << 24);
-                Memory::Write32(gd + 0x10c + i * 0x10, (r + 2) << 24);
-                Memory::Write32(gd + 0x12c + i * 0x10, (r + 3) << 24);
-                Memory::Write32(gd + 0x110 + i * 0x10, (r + 4) << 24);
-                Memory::Write32(gd + 0x130 + i * 0x10, (r + 5) << 24);
-                Memory::Write32(gd + 0x114 + i * 0x10, (r + 6) << 24);
-                Memory::Write32(gd + 0x134 + i * 0x10, (r + 7) << 24);
-            }
-        }
-    } catch (const Memory::AccessViolation&) {
-    }
-    RT_LOGF(RT_TAG_GX, "tuna-gx: GXInit (FIFO del juego 0x%08X, %u bytes; los comandos van a Tuna)\n", fifoBase, fifoSize);
-    return kFifoObjAddr;
 }
-PPC_NATIVE_OVERRIDE(8016b850, GX__Init_8016b850, uint32_t, (uint32_t fifoBase, uint32_t fifoSize), (fifoBase, fifoSize));
+
+uint16_t gxRegRead16(int block, uint32_t off) {
+    off &= 0xFFEu;
+    if (block == 0 && off == 0x000u) {
+        // CP status: la GPU siempre en reposo (lectura y comandos), sin
+        // desbordes: Tuna procesa la FIFO al vaciarla.
+        return static_cast<uint16_t>((sGxRegs[0][0] & ~0x0003u) | 0x000Cu);
+    }
+    if (block == 1 && off == 0x00Eu) {
+        return tuna_gx_pe_token();  // PE token (GXReadDrawSync)
+    }
+    return sGxRegs[block][off >> 1];
+}
+}  // namespace
+
+extern "C" bool TunaGx_MmioRead(uint32_t addr, uint32_t size, uint32_t* value) {
+    const int block = gxRegBlock(addr);
+    if (block < 0) return false;
+    const uint32_t off = addr & 0xFFFu;
+    if (size == 4) {
+        *value = (static_cast<uint32_t>(gxRegRead16(block, off)) << 16) | gxRegRead16(block, off + 2);
+    } else if (size == 2) {
+        *value = gxRegRead16(block, off);
+    } else {
+        const uint16_t h = gxRegRead16(block, off & ~1u);
+        *value = (off & 1u) ? (h & 0xFFu) : (h >> 8);
+    }
+    return true;
+}
+
+extern "C" bool TunaGx_MmioWrite(uint32_t addr, uint32_t size, uint32_t value) {
+    const int block = gxRegBlock(addr);
+    if (block < 0) return false;
+    const uint32_t off = addr & 0xFFFu;
+    if (size == 4) {
+        sGxRegs[block][(off & 0xFFCu) >> 1] = static_cast<uint16_t>(value >> 16);
+        sGxRegs[block][((off & 0xFFCu) >> 1) + 1] = static_cast<uint16_t>(value);
+    } else if (size == 2) {
+        sGxRegs[block][(off & 0xFFEu) >> 1] = static_cast<uint16_t>(value);
+    } else {
+        uint16_t& h = sGxRegs[block][(off & 0xFFEu) >> 1];
+        h = (off & 1u) ? static_cast<uint16_t>((h & 0xFF00u) | (value & 0xFFu))
+                       : static_cast<uint16_t>((h & 0x00FFu) | ((value & 0xFFu) << 8));
+    }
+    return true;
+}
 
 // --------------------------------------------------- listas de display --
 namespace {

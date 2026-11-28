@@ -151,6 +151,25 @@ bash scripts/build_runtime.sh                  # sale build-runtime-x86_64/WiiCo
 
 Tabla completa en [tuna.md](tuna.md).
 
+## 0.4.1: primer arranque en la PC
+
+La 0.4.0 enlazó con el juego y arrancó hasta la pantalla de advertencia
+(`StrapScene::draw`), donde `GXLoadTexObj` llamó a la dirección 0: el
+`GXInit` propio de `hle/gx_tuna` dejaba en cero las regiones de TMEM y el
+callback de región de textura (`__GXDefaultTexRegionCallback`).
+
+- Ya no se sobrescribe `GXInit`: corre el del juego, que deja el estado del
+  SDK completo y manda el estado inicial de la GPU por la FIFO (`__GXInitGX`).
+- Los registros de la GPU (CP 0xCC000000, PE 0xCC001000, PI 0xCC003000, MEM
+  0xCC004000) tienen una copia en memoria (`TunaGx_MmioRead/Write` en
+  `gx_tuna.cpp`; `memory.cpp` los consulta antes de bloquear un acceso a
+  MMIO): lo escrito se lee igual; el estado del CP dice "en reposo" y el
+  token del PE sale de Tuna.
+- `setup_wsl.sh`: si `apt` no tiene `dotnet-sdk-8.0` (Ubuntu 26.04), lo
+  instala con el script oficial de Microsoft.
+
+Hay que volver a traducir: cambió una sobrescritura.
+
 ## Lo que falta
 
 - Probarlo con el juego: no se ha ejecutado con una GPU (aquí no hay Mesa).
